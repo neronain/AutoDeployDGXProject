@@ -24,6 +24,7 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 import lmds
 from lmds.config import SettingsError
@@ -31,6 +32,9 @@ from lmds.shellsafe import BUNDLE_SLUG
 from lmds.web import logstream, state
 
 STATIC = Path(__file__).parent / "static"
+# dashboard ใหม่ (React+Vite, sparkDash-style) — build output ที่ commit ไว้ใน repo เอง เพราะ
+# เครื่องที่ติดตั้งผ่าน pip/uv ไม่มี node/npm ให้ build ตอน install (ดู frontend/README.md)
+DASHBOARD_STATIC = Path(__file__).parent / "dashboard_static"
 
 # ถี่แค่ไหนถึงจะเช็คว่ามีอะไรเปลี่ยน — แค่เทียบ int ในหน่วยความจำ ไม่แตะ SSH
 # ลายเซ็นของ process นี้ — สุ่มใหม่ทุกครั้งที่ import ซึ่งคือทุกครั้งที่บริการเริ่มใหม่
@@ -394,6 +398,11 @@ def create_app(token: str = "") -> FastAPI:
     # ตัวเดียวที่คุยกับ node จริง — endpoint ทุกตัวอ่านจากแคชที่มันเติมให้ จึงตอบทันทีเสมอ
     state.start_refresher()
 
+    # กราฟเทรนด์ของ /dashboard — สุ่มจากแคชเดิมทุก 2 นาที ไม่ยิง SSH เพิ่ม (ดู web/history.py)
+    from lmds.web import history
+
+    history.start_sampler()
+
     @app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
         # ไฟล์ถูกอ่านสดทุกครั้งอยู่แล้ว แต่เบราว์เซอร์แคชหน้าเก่าไว้จน "อัปเดตแล้วไม่เห็น"
@@ -591,6 +600,12 @@ def create_app(token: str = "") -> FastAPI:
         from lmds.web import usage
 
         return usage.fleet_usage()
+
+    @app.get("/api/history/fleet", dependencies=guarded)
+    def history_fleet() -> dict:
+        from lmds.web import history
+
+        return history.fleet_series()
 
     @app.get("/metrics", dependencies=guarded)
     def metrics() -> PlainTextResponse:
@@ -3321,6 +3336,25 @@ def create_app(token: str = "") -> FastAPI:
     from lmds.web import keysapi
 
     keysapi.register(app, guarded, _check_slug)
+
+    # dashboard ใหม่ (sparkDash-style, React+Vite) — ไฟล์ล้วน ๆ ไม่มี route, คุยกับ /api/* ที่มี
+    # guard อยู่แล้วเหมือนกัน · ไม่ใส่ guard ตรงนี้ด้วยเหตุผลเดียวกับ "/" (index()): ตัว shell
+    # ไม่มีความลับ มีแต่ข้อมูลหลัง /api/* ที่ต้องมี token — กันไว้เผื่อ build output ยังไม่ถูก
+    # commit/คัดลอกมา (เช่น checkout ที่เก่ากว่า) ไม่งั้น mount ล้มแล้วทั้ง console ขึ้นไม่ได้เลย
+    if DASHBOARD_STATIC.is_dir():
+        # index.html ต้องอ่านสดเหมือน index() ของคอนโซลเดิม (เจอจริงตอน verify: StaticFiles
+        # ปล่อยให้เบราว์เซอร์แคชแบบ heuristic จน deploy ใหม่แล้วยังเห็นของเก่า) — ไฟล์ใน assets/
+        # ชื่อมี content hash (Vite) จึง cache ยาวได้ปลอดภัย ต่างจาก index.html ที่ชื่อไฟล์ไม่เปลี่ยน
+        @app.get("/dashboard", include_in_schema=False)
+        @app.get("/dashboard/", include_in_schema=False)
+        @app.get("/dashboard/index.html", include_in_schema=False)
+        def dashboard_index() -> HTMLResponse:
+            return HTMLResponse(
+                (DASHBOARD_STATIC / "index.html").read_text(encoding="utf-8"),
+                headers={"Cache-Control": "no-store, must-revalidate"},
+            )
+
+        app.mount("/dashboard", StaticFiles(directory=DASHBOARD_STATIC, html=True), name="dashboard")
 
     return app
 

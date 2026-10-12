@@ -1,0 +1,135 @@
+/* โทนสี/ฟอนต์เดียวกับคอนโซลเดิม (static/index.html) เพื่อให้ /dashboard กับ / ดูเป็นผลิตภัณฑ์เดียวกัน
+   ฟอนต์เสิร์ฟจาก /fonts/ ของ hub เดิม (geist-*.woff2) — ไม่ไปโหลดจาก Google Fonts เพราะเครื่องลูกค้า
+   อาจ air-gapped (ดูคอมเมนต์ใน web/api.py ใกล้ /fonts/{name}) */
+@font-face { font-family: "Geist"; font-style: normal; font-weight: 300 800; font-display: swap;
+  src: url(/fonts/geist-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Geist"; font-style: normal; font-weight: 300 800; font-display: swap;
+  src: url(/fonts/geist-latin-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 400 700; font-display: swap;
+  src: url(/fonts/geist-mono-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 400 700; font-display: swap;
+  src: url(/fonts/geist-mono-latin-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+:root {
+  --bg: #f6f7f9; --card: #ffffff; --sunken: #f0f2f5; --border: #e3e6eb;
+  --fg: #16191d; --fg2: #576070; --fg3: #858d9b;
+  --ok: #17703f; --warn: #8a5300; --bad: #a52834; --accent: #1f5fbf;
+  --ok-bg: #e6f4ec; --warn-bg: #fdf1de; --bad-bg: #fdecee; --accent-bg: #e9f0fc;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1116; --card: #161a21; --sunken: #10141a; --border: #262c36;
+    --fg: #e8eaee; --fg2: #9aa4b2; --fg3: #6b7480;
+    --ok: #56d38a; --warn: #f0b45c; --bad: #f78d99; --accent: #7fb0f5;
+    --ok-bg: #10291c; --warn-bg: #2e2205; --bad-bg: #2e1519; --accent-bg: #0f1f33;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font-family: "Geist", system-ui, sans-serif;
+  font-size: 14px;
+}
+code, .mono { font-family: "Geist Mono", ui-monospace, monospace; }
+
+.shell { display: flex; min-height: 100vh; }
+
+.sidebar {
+  width: 220px; flex: none; background: var(--card); border-right: 1px solid var(--border);
+  padding: 20px 12px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+}
+.sidebar h1 { font-size: 15px; margin: 4px 8px 16px; }
+.sidebar h1 a { color: var(--fg); text-decoration: none; }
+.sidebar nav a {
+  display: block; padding: 8px 10px; margin-bottom: 2px; border-radius: 8px;
+  color: var(--fg2); text-decoration: none; font-size: 13.5px;
+}
+.sidebar nav a:hover { background: var(--sunken); color: var(--fg); }
+.sidebar nav a.active { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.sidebar .back-link { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.sidebar .back-link a { font-size: 12.5px; color: var(--fg3); }
+
+.main { flex: 1; min-width: 0; padding: 24px 28px 64px; }
+.page-title { font-size: 20px; margin: 0 0 4px; }
+.page-sub { color: var(--fg2); font-size: 13px; margin: 0 0 20px; }
+
+.grid { display: grid; gap: 14px; }
+.grid-stats { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin-bottom: 20px; }
+.grid-cards { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+
+.card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+}
+.stat-card .stat-label { color: var(--fg2); font-size: 12px; margin-bottom: 6px; }
+.stat-card .stat-value { font-size: 26px; font-weight: 600; }
+.stat-card .stat-sub { color: var(--fg3); font-size: 11.5px; margin-top: 4px; }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 4px; border-radius: 6px; padding: 2px 8px;
+  font-size: 11.5px; font-weight: 600;
+}
+.badge-ok { background: var(--ok-bg); color: var(--ok); }
+.badge-warn { background: var(--warn-bg); color: var(--warn); }
+.badge-bad { background: var(--bad-bg); color: var(--bad); }
+.badge-muted { background: var(--sunken); color: var(--fg3); }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; color: var(--fg2); font-weight: 500; font-size: 11.5px;
+  text-transform: uppercase; letter-spacing: 0.03em; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+td { padding: 9px 10px; border-bottom: 1px solid var(--border); }
+tr:last-child td { border-bottom: none; }
+tr.row-link { cursor: pointer; }
+tr.row-link:hover { background: var(--sunken); }
+
+.muted { color: var(--fg2); }
+.dim { color: var(--fg3); font-size: 12px; }
+
+.finding-list { display: flex; flex-direction: column; gap: 8px; }
+.finding {
+  display: flex; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+}
+.finding.critical { background: var(--bad-bg); border-color: color-mix(in srgb, var(--bad) 30%, var(--border)); }
+.finding.warn { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 30%, var(--border)); }
+.finding-title { font-weight: 600; font-size: 13px; }
+.finding-detail { color: var(--fg2); font-size: 12.5px; margin-top: 2px; }
+.finding-source { color: var(--fg3); font-size: 11.5px; margin-top: 2px; }
+
+.empty-state { color: var(--fg3); font-size: 13px; padding: 24px 0; text-align: center; }
+
+.login-screen {
+  display: flex; align-items: center; justify-content: center; height: 100vh; background: var(--bg);
+}
+.login-box { background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  padding: 28px; width: 320px; }
+.login-box h1 { font-size: 16px; margin: 0 0 14px; }
+.login-box input {
+  width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--sunken); color: var(--fg); font-size: 14px; margin-bottom: 10px;
+}
+.login-box button {
+  width: 100%; padding: 9px 10px; border-radius: 8px; border: none; background: var(--accent);
+  color: #fff; font-size: 14px; cursor: pointer; font-weight: 600;
+}
+.login-box .err { color: var(--bad); font-size: 12.5px; margin-bottom: 10px; }
+
+.sparkline { display: block; }
+
+@media (max-width: 760px) {
+  .shell { flex-direction: column; }
+  .sidebar {
+    width: 100%; height: auto; position: static; display: flex; align-items: center;
+    gap: 8px; overflow-x: auto; white-space: nowrap;
+  }
+  .sidebar h1 { flex: none; margin: 0 8px 0 0; }
+  .sidebar nav { display: flex; gap: 4px; flex: none; }
+  .sidebar nav a { white-space: nowrap; }
+  /* แถวเดียวกับเมนูตอนจอแคบ — ไม่ใช่บล็อกท้ายแยกเหมือนจอกว้าง ไม่งั้นถูกบีบจนตัวหนังสือตัดกลางคำ */
+  .sidebar .back-link { flex: none; margin: 0; padding: 0 0 0 8px; border-top: none; border-left: 1px solid var(--border); }
+  .main { padding: 16px; }
+}

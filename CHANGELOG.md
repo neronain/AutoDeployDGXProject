@@ -7,6 +7,30 @@
 
 ### เพิ่ม
 
+- **`/dashboard` — หน้า monitoring แบบ sparkDash (React+Vite) แยกจากคอนโซลหลัก** (2026-10-12 · sparkDash
+  (MiaAI-Lab, Apache-2.0) มี UI ให้ดู health/usage/กราฟเทรนด์ ส่วน LMDS พอร์ตมาแค่ backend เมื่อวาน
+  (`health.py`/`usage.py`/`prometheus.py`) แล้วไม่มีหน้าให้ดูเลยสักช่อง — เขียนหน้าใหม่ขึ้นเองตามแนว UX
+  ของ sparkDash ไม่ได้ copy โค้ดมา)
+  - **ทำไมแยกเป็นหน้าใหม่ ไม่รวมเข้า `/`**: `index.html` เดิมไม่ใช่แค่หน้าแสดงผล มี 41 action buttons
+    และ ~201 ฟังก์ชันคุมฟลีต (start/stop, fix-docker, cluster pairing ฯลฯ) พร้อมเทสที่ยืนยันข้อความ/
+    ฟังก์ชันเฉพาะในไฟล์นั้น — รวมเข้าหน้าเดียวจะต้องเขียน control logic ทั้งหมดใหม่เป็น React และรื้อเทสเดิม
+    ใหญ่กว่า sparkDash เองทำเยอะ (sparkDash เป็น monitoring ล้วน ไม่มีปุ่มคุมเครื่อง) จึงทำเป็น `/dashboard`
+    แยก คุยกับ `/api/health/fleet` · `/api/usage/fleet` · `/api/history/fleet` (endpoint ใหม่) ที่มี guard
+    เดิมอยู่แล้ว ไม่แตะ `/` เลยนอกจากเพิ่มลิงก์เดียวที่หัวคอนโซล
+  - **`src/lmds/web/history.py`** — time-series สั้น ๆ ของ GPU temp/power/util, RAM ว่าง, ดิสก์ว่าง, usage
+    เก็บในหน่วยความจำ (ไม่มี TSDB ระยะยาว) สุ่มทุก 2 นาทีจากแคชของ refresher เดิม (ไม่ยิง SSH เพิ่ม) เก็บ
+    48 ชม. ไม่มี rollup — รีสตาร์ต `lmds-web` แล้วประวัติหายไป (ยอมรับได้สำหรับ v1 ดูเหตุผลเต็มในไฟล์)
+  - **`frontend/`** — ซอร์สของ React+Vite build output ที่ใช้จริงถูก commit เข้า
+    `src/lmds/web/dashboard_static/` เพราะเครื่องที่ติดตั้งผ่าน pip/uv ไม่มี node/npm ให้ build เอง (ดู
+    `frontend/README.md` สำหรับขั้นตอน build + เหตุผลทางเลือกอื่น ๆ ที่ตั้งใจเลือก เช่น hash routing,
+    plain JS ไม่ใช่ TypeScript, ไม่มีไลบรารีชาร์ต)
+  - `tests/test_dashboard_build_parses.py` — `node --check` บน build output ที่ commit ไว้ (แบบเดียวกับ
+    `test_console_html_parses.py`) กัน build เก่า/parse ไม่ผ่านหลุดเข้า commit เงียบ ๆ
+  - แก้ caching bug ที่เจอตอน verify: `StaticFiles` ปล่อยให้เบราว์เซอร์แคช `index.html` แบบ heuristic จน
+    deploy ใหม่แล้วยังเห็นของเก่า (asset hash ไม่ตรงกับที่ index.html อ้างถึง) — เพิ่ม route เฉพาะให้
+    `/dashboard/`, `/dashboard`, `/dashboard/index.html` ตั้ง `Cache-Control: no-store` แบบเดียวกับ `/`
+    ส่วนไฟล์ใน `assets/` (ชื่อมี content hash จาก Vite) ยังปล่อยให้แคชได้ตามปกติ
+
 - **`lmds web --enable` พิมพ์ Prometheus scrape config ให้พร้อมใช้** (2026-10-12) · มี token จริงใส่ให้แล้ว copy
   ไปวางได้เลย ไม่ต้องเขียน YAML เอง — scrape hub เครื่องเดียวได้ข้อมูลทั้งฟลีต (ดู `/metrics` ด้านบน) · bind ออก
   network ได้ IP จริงของเครื่อง (`primary_ip()`) · bind 127.0.0.1 (ค่าเริ่มต้น) ได้ `127.0.0.1` เพราะ Prometheus

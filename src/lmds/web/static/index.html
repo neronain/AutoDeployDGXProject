@@ -1728,6 +1728,8 @@ body.rail-dragging { cursor: col-resize; user-select: none; }
     <label class="rsearch" data-i18n title="Find a machine or model, then press Enter"><span>⌕</span><input id="rsearch" data-i18n placeholder="Search machines / models…"></label>
     <!-- ภาษาอยู่ข้างธีมกับขนาดตัวอักษร เพราะทั้งสามเป็นเรื่องเดียวกัน: ความชอบของคนที่นั่งดูจอนี้
          ไม่ใช่ค่าของ hub · ทั้งสามจำไว้ที่ localStorage ของเบราว์เซอร์นั้น ๆ เหมือนกัน -->
+    <!-- หน้า monitoring แยก (health/usage/กราฟเทรนด์) — ไฟล์คนละชุด ไม่แตะ state ของคอนโซลนี้เลย -->
+    <a id="dashboard-link" class="icobtn size" href="/dashboard/" title="Dashboard: health, usage, trend charts">⌁ Dashboard</a>
     <button id="lang" class="icobtn size" title="Language / ภาษา">…</button>
     <button id="textsize" class="icobtn size" title="Text size">…</button>
     <button id="theme" class="theme" title="Theme: light / dark / system">…</button>
