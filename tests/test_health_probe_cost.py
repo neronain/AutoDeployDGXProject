@@ -71,8 +71,9 @@ def test_sglang_images_are_recognised_so_orphans_get_the_cheap_probe():
 # คอนเทนเนอร์ที่ไม่ได้ชื่อ `lmds-` และจับเครื่องยนต์จาก image ไม่ได้ จะถูก `continue`
 # ทิ้งไปเลย ไม่โผล่ในฟลีต
 #
-# เจอจริง 2026-12-09: dgx-spark01 รัน TensorFold อยู่โดยไม่ได้ adopt (bundle ที่ adopt
-# ไว้บนเครื่องนั้นคือ vllm-gemma4 คนละตัว) → LMDS มองไม่เห็นโมเดลตัวนั้นเลย
+# สำรวจ 2026-12-09: TensorFold รันอยู่ 6 เครื่อง (spark-head · spark-worker · FT01 ·
+# FT02 · FT03 · dgx-veerasiam) ทุกตัวถูก adopt ไว้แล้ว จึงยังไม่มีตัวไหนตกประตู —
+# คำนี้ใส่กันล่วงหน้า เพราะบนฟลีตนี้ TensorFold ถูกรันด้วยมือเป็นปกติ
 TF_IMAGES = ("tensorfold:source-imagelibs",
              "tensorfold-glm53-spark:748a4e4e3e89",
              "tensorfold-qwen38:zig-db28187")

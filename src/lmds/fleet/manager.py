@@ -724,11 +724,18 @@ _ENGINE_IMAGE_HINTS = {
     # tensorfold มาก่อนทุกตัว: ชื่อ image ของมันเจาะจงพอที่จะไม่ชนใคร แต่ถ้าวันหนึ่งมี
     # image ชื่อ tensorfold-vllm-* เราอยากได้ tensorfold ไม่ใช่ vllm
     #
-    # เจอจริง 2026-12-09 บน FT01/FT02/FT03 · dgx-veerasiam · dgx-spark01:
-    # `tensorfold:source-imagelibs` · `tensorfold-glm53-spark:…` · `tensorfold-qwen38:…`
+    # สำรวจ 2026-12-09: TensorFold รันอยู่ 6 เครื่อง — spark-head · spark-worker ·
+    # FT01 · FT02 · FT03 · dgx-veerasiam · image ที่ใช้คือ `tensorfold:source-imagelibs`
+    # `tensorfold-glm53-spark:…` `tensorfold-qwen38:…` (dgx-spark01 **ไม่มี** TensorFold
+    # มีแต่ vllm-gemma4 กับ portainer)
+    #
     # ตารางนี้ไม่ได้แค่เดาชื่อเครื่องยนต์ — มันเป็น **ประตูเข้าฟลีต** (ดู `if not is_lmds
-    # and not engine: continue` ข้างล่าง) คอนเทนเนอร์ TensorFold ที่ยังไม่ถูก adopt จึง
-    # ถูกข้ามทิ้งเงียบ ๆ ไม่โผล่ในฟลีตเลย · บน dgx-spark01 มีตัวนั้นอยู่จริง
+    # and not engine: continue` ข้างล่าง) คอนเทนเนอร์ที่จับเครื่องยนต์จาก image ไม่ได้และ
+    # ไม่ได้ชื่อ `lmds-` จะถูกข้ามทิ้งเงียบ ๆ ไม่โผล่ในฟลีตเลย
+    #
+    # ตอนสำรวจ ทั้ง 6 ตัวถูก adopt ไว้แล้วครบ จึงยังไม่มีตัวไหนตกประตูอยู่จริง — คำนี้
+    # ใส่ไว้ **กันล่วงหน้า** เพราะ TensorFold ถูกรันด้วยมือเป็นปกติบนฟลีตนี้ ตัวถัดไปที่
+    # ยังไม่ adopt จะหายไปเงียบ ๆ แบบที่ไม่มีอะไรฟ้อง
     "tensorfold": ("tensorfold",),
     # sglang มาก่อน vllm: image ของ SGLang บางตัวมีคำว่า vllm ติดมาด้วยเพราะติดตั้งไว้เป็น
     # dependency · จับ vllm ก่อนจะได้เครื่องยนต์ผิด แล้ว /health ก็ไปปลุก GPU ทุกครั้งที่เช็ค
