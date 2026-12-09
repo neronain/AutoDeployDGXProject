@@ -72,8 +72,9 @@ def test_sglang_images_are_recognised_so_orphans_get_the_cheap_probe():
 # ทิ้งไปเลย ไม่โผล่ในฟลีต
 #
 # สำรวจ 2026-12-09: TensorFold รันอยู่ 6 เครื่อง (spark-head · spark-worker · FT01 ·
-# FT02 · FT03 · dgx-veerasiam) ทุกตัวถูก adopt ไว้แล้ว จึงยังไม่มีตัวไหนตกประตู —
-# คำนี้ใส่กันล่วงหน้า เพราะบนฟลีตนี้ TensorFold ถูกรันด้วยมือเป็นปกติ
+# FT02 · FT03 · dgx-veerasiam) · สองตัวบน FT01/FT02 ชื่อ `glm53-spark` ไม่มี bundle
+# ไหนคุม (bundle ที่นั่นคุม `glm53-exl3-head`/`-worker` ที่หยุดไปแล้ว) → ก่อนมีคำนี้
+# ในตาราง LMDS มองไม่เห็นสองตัวนั้นเลย
 TF_IMAGES = ("tensorfold:source-imagelibs",
              "tensorfold-glm53-spark:748a4e4e3e89",
              "tensorfold-qwen38:zig-db28187")

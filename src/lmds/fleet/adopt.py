@@ -288,16 +288,25 @@ class Adopted:
         image `scitrera/dgx-spark-sglang-mm:v0` ขึ้น "unknown" ในหน้าเว็บทั้งที่คำสั่ง
         เขียนว่า `python3 -m sglang.launch_server` ชัด ๆ
         """
-        haystack = f"{self.image} {' '.join(self.argv_tokens)} {' '.join(self.entrypoint)}".lower()
+        image = self.image.lower()
+        haystack = f"{image} {' '.join(self.argv_tokens)} {' '.join(self.entrypoint)}".lower()
         for needle, engine in (("sglang", "sglang"), ("vllm", "vllm"),
                                ("llama-server", "llamacpp"), ("llama.cpp", "llamacpp"),
-                               ("llamacpp", "llamacpp"), ("trtllm", "tensorrt-llm"),
-                               # เจอจริง 2026-12-09 บน FT01/FT02/FT03 · dgx-veerasiam · dgx-spark01:
-                               # `tensorfold-native serve /model --port 8888 --context 1048576 …`
-                               # คำว่า tensorfold อยู่ทั้งในชื่อ image และชื่อ binary จึงจับได้แน่
-                               ("tensorfold", "tensorfold")):
+                               ("llamacpp", "llamacpp"), ("trtllm", "tensorrt-llm")):
             if needle in haystack:
                 return engine
+        # TensorFold (2026-12-09) — จับที่ **ชื่อ binary** หรือ **ชื่อ image** เท่านั้น
+        # ห้ามจับคำว่า tensorfold ลอย ๆ ใน argv เพราะชื่อ repo ของโมเดลก็มีคำนี้ได้:
+        # บน FT01 มี `--env MODEL_DIR=…/models--Mia-AiLab--GLM-5.3-Flash-EXL3-4bpw-TensorFold/…`
+        # ซึ่งหมายถึง "ควอนไทส์มาสำหรับ TensorFold" ไม่ใช่ว่าตัวเสิร์ฟคือ TensorFold —
+        # คอนเทนเนอร์นั้นรัน image `ghcr.io/miaai-lab/…:exl3-instanttensor` คนละตัวกัน
+        #
+        # นี่คือกับดักเดียวกับที่โค้ดนี้ระวังไว้แล้วเรื่อง sglang/vllm: ชื่อโมเดลและชื่อ
+        # dependency มีชื่อเครื่องยนต์ติดมาได้ · เครื่องจริงใช้ image `tensorfold:…`
+        # `tensorfold-glm53-spark:…` `tensorfold-qwen38:…` และสั่งด้วย `tensorfold-native`
+        # จึงจับสองทางนี้พอ
+        if "tensorfold-native" in haystack or "tensorfold" in image:
+            return "tensorfold"
         return "unknown"
 
 

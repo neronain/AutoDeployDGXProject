@@ -170,3 +170,29 @@ def test_other_engines_are_untouched():
     assert _adopted("vllm/vllm-openai:v1", ["--max-model-len", "8192"]).engine == "vllm"
     assert _adopted("org/llama.cpp:b1", ["--ctx-size", "4096"]).engine == "llamacpp"
     assert _adopted("acme/mystery:1", ["--serve"], entrypoint=["/app/run"]).engine == "unknown"
+
+
+def test_a_model_named_tensorfold_does_not_make_the_engine_tensorfold():
+    """ชื่อ repo HF ที่มีคำว่า TensorFold = "ควอนไทส์มาสำหรับ TF" ไม่ใช่ตัวเสิร์ฟ
+
+    เจอจริงบน FT01 2026-12-09: bundle รัน image `ghcr.io/miaai-lab/…:exl3-instanttensor`
+    และอ้างโมเดล `Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold` · ถ้าจับคำลอย ๆ จะติดป้าย
+    engine=tensorfold ทั้งที่ไม่ใช่ — กับดักเดียวกับ sglang/vllm ที่โค้ดนี้ระวังไว้แล้ว
+    """
+    a = _adopted("ghcr.io/miaai-lab/glm-5.3-flash-2x-dgx-sparks:exl3-instanttensor",
+                 ["--model", "/hub/models--Mia-AiLab--GLM-5.3-Flash-EXL3-4bpw-TensorFold/x"],
+                 entrypoint=["/opt/start.sh"])
+    assert a.engine == "unknown", "ชื่อโมเดลไม่ควรตัดสินเครื่องยนต์"
+
+
+def test_a_tensorfold_model_served_by_vllm_stays_vllm():
+    a = _adopted("vllm/vllm-openai:v0.11.0",
+                 ["--model", "/hub/models--Mia-AiLab--GLM-5.3-Flash-EXL3-4bpw-TensorFold/x"])
+    assert a.engine == "vllm"
+
+
+def test_the_binary_name_alone_is_enough_even_with_a_neutral_image():
+    """เครื่องจริงบางตัวเรียกผ่าน entrypoint ของ nvidia — ชื่อ image อาจไม่บอกอะไร"""
+    a = _adopted("nvcr.io/nvidia/cuda:12.6-runtime", TF_ARGS,
+                 entrypoint=["/usr/local/bin/tensorfold-native"])
+    assert a.engine == "tensorfold"
