@@ -721,6 +721,15 @@ def _orphan_native(known_pids: set[int], busy_ports: set[int] | None = None) -> 
 
 # image ของ engine ที่เรารู้จัก — ใช้เดาว่า container ที่ไม่ได้มาจาก lmds เป็น model server
 _ENGINE_IMAGE_HINTS = {
+    # tensorfold มาก่อนทุกตัว: ชื่อ image ของมันเจาะจงพอที่จะไม่ชนใคร แต่ถ้าวันหนึ่งมี
+    # image ชื่อ tensorfold-vllm-* เราอยากได้ tensorfold ไม่ใช่ vllm
+    #
+    # เจอจริง 2026-12-09 บน FT01/FT02/FT03 · dgx-veerasiam · dgx-spark01:
+    # `tensorfold:source-imagelibs` · `tensorfold-glm53-spark:…` · `tensorfold-qwen38:…`
+    # ตารางนี้ไม่ได้แค่เดาชื่อเครื่องยนต์ — มันเป็น **ประตูเข้าฟลีต** (ดู `if not is_lmds
+    # and not engine: continue` ข้างล่าง) คอนเทนเนอร์ TensorFold ที่ยังไม่ถูก adopt จึง
+    # ถูกข้ามทิ้งเงียบ ๆ ไม่โผล่ในฟลีตเลย · บน dgx-spark01 มีตัวนั้นอยู่จริง
+    "tensorfold": ("tensorfold",),
     # sglang มาก่อน vllm: image ของ SGLang บางตัวมีคำว่า vllm ติดมาด้วยเพราะติดตั้งไว้เป็น
     # dependency · จับ vllm ก่อนจะได้เครื่องยนต์ผิด แล้ว /health ก็ไปปลุก GPU ทุกครั้งที่เช็ค
     "sglang": ("lmsysorg/sglang", "nvcr.io/nvidia/sglang", "sglang"),

@@ -63,3 +63,44 @@ def test_sglang_images_are_recognised_so_orphans_get_the_cheap_probe():
         assert _engine_from_image(image) == "sglang", image
     assert _engine_from_image("nvcr.io/nvidia/vllm:26.08-py3") == "vllm"
     assert _engine_from_image("acme/mystery:1") == ""
+
+
+# ── TensorFold ────────────────────────────────────────────────────────────────
+#
+# `_ENGINE_IMAGE_HINTS` ไม่ได้แค่ตั้งชื่อเครื่องยนต์ให้สวย — มันเป็น **ประตูเข้าฟลีต**
+# คอนเทนเนอร์ที่ไม่ได้ชื่อ `lmds-` และจับเครื่องยนต์จาก image ไม่ได้ จะถูก `continue`
+# ทิ้งไปเลย ไม่โผล่ในฟลีต
+#
+# เจอจริง 2026-12-09: dgx-spark01 รัน TensorFold อยู่โดยไม่ได้ adopt (bundle ที่ adopt
+# ไว้บนเครื่องนั้นคือ vllm-gemma4 คนละตัว) → LMDS มองไม่เห็นโมเดลตัวนั้นเลย
+TF_IMAGES = ("tensorfold:source-imagelibs",
+             "tensorfold-glm53-spark:748a4e4e3e89",
+             "tensorfold-qwen38:zig-db28187")
+
+
+def test_tensorfold_images_are_recognised_as_model_servers():
+    from lmds.fleet.manager import _engine_from_image
+    for image in TF_IMAGES:
+        assert _engine_from_image(image) == "tensorfold", image
+
+
+def test_an_unadopted_tensorfold_container_is_not_dropped_from_the_fleet():
+    """ค่าว่างจากตารางนี้ = ถูกข้ามทิ้ง · นี่คือเหตุที่ต้องมีคำนี้ในตาราง"""
+    from lmds.fleet.manager import _engine_from_image
+    assert _engine_from_image("tensorfold:source-imagelibs") != ""
+
+
+def test_tensorfold_does_not_steal_other_engines():
+    from lmds.fleet.manager import _engine_from_image
+    assert _engine_from_image("vllm/vllm-openai:v0.11.0") == "vllm"
+    assert _engine_from_image("lmsysorg/sglang:latest") == "sglang"
+    assert _engine_from_image("ollama/ollama") == "ollama"
+    assert _engine_from_image("portainer/portainer-ce:latest") == ""
+
+
+def test_tensorfold_wins_over_vllm_when_an_image_mentions_both():
+    """ลำดับคือตัวบั๊ก — ยืนยันลำดับตรง ๆ ไม่ใช่แค่ผลลัพธ์"""
+    from lmds.fleet.manager import _ENGINE_IMAGE_HINTS, _engine_from_image
+    keys = list(_ENGINE_IMAGE_HINTS)
+    assert keys.index("tensorfold") < keys.index("vllm")
+    assert _engine_from_image("tensorfold-vllm-compat:1") == "tensorfold"
