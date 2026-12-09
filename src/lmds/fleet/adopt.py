@@ -272,8 +272,11 @@ class Adopted:
                         break
         # หลายเซิร์ฟเวอร์รับ context ทาง argv ไม่ใช่ env — SGLang ใช้ --context-length
         # ดูแต่ env อย่างเดียวจึงได้ 0 แล้วหน้าเว็บไม่โชว์ context ให้เลย
+        # `--context` (TensorFold) ไม่ชนกับ `--context-length` เพราะ `_argv_value` เทียบ
+        # token แบบตรงตัว ไม่ใช่ prefix — เพิ่มท้ายไว้ให้ชื่อที่ยาวกว่าถูกเจอก่อนถ้าคำสั่งมีทั้งคู่
         value = _argv_value(self.argv_tokens, "--context-length", "--max-model-len",
-                            "--ctx-size", "-c") or (self.env_value("LLAMA_ARG_CTX_SIZE") or "")
+                            "--ctx-size", "--context",
+                            "-c") or (self.env_value("LLAMA_ARG_CTX_SIZE") or "")
         return int(value) if value.isdigit() else 0
 
     @property
@@ -288,7 +291,11 @@ class Adopted:
         haystack = f"{self.image} {' '.join(self.argv_tokens)} {' '.join(self.entrypoint)}".lower()
         for needle, engine in (("sglang", "sglang"), ("vllm", "vllm"),
                                ("llama-server", "llamacpp"), ("llama.cpp", "llamacpp"),
-                               ("llamacpp", "llamacpp"), ("trtllm", "tensorrt-llm")):
+                               ("llamacpp", "llamacpp"), ("trtllm", "tensorrt-llm"),
+                               # เจอจริง 2026-12-09 บน FT01/FT02/FT03 · dgx-veerasiam · dgx-spark01:
+                               # `tensorfold-native serve /model --port 8888 --context 1048576 …`
+                               # คำว่า tensorfold อยู่ทั้งในชื่อ image และชื่อ binary จึงจับได้แน่
+                               ("tensorfold", "tensorfold")):
             if needle in haystack:
                 return engine
         return "unknown"

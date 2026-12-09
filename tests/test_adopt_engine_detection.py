@@ -119,3 +119,54 @@ def test_a_model_path_we_cannot_reach_is_left_empty(tmp_path):
     from lmds.fleet.adopt import Adopted, _features_from_model
     a = Adopted(container="c", image="i", args=["--model-path", "/nowhere/x"], binds=[])
     assert _features_from_model(a) == {}
+
+
+# ── TensorFold ────────────────────────────────────────────────────────────────
+#
+# เจอจริง 2026-12-09: TensorFold รันอยู่ 5 เครื่อง (FT01 · FT02 · FT03 · dgx-veerasiam ·
+# dgx-spark01) แล้วหน้าเว็บขึ้น engine "unknown" กับ context 0 ทั้งหมด — อาการเดียวกับ
+# เคส SGLang ข้างบนเป๊ะ ต่างแค่ตารางจับคำยังไม่มีคำนี้ และ context อยู่ที่ธง `--context`
+# ซึ่งไม่อยู่ในรายการที่อ่าน
+#
+# คำสั่งจริงบนเครื่อง (ตัดให้สั้น):
+#   /usr/local/bin/tensorfold-native serve /model --name GLM-5.3-Flash-EXL3 \
+#     --host 0.0.0.0 --port 8888 --context 1048576 --parallel 8 --kv-cache fp8
+TF_ARGS = ["serve", "/model", "--name", "GLM-5.3-Flash-EXL3", "--host", "0.0.0.0",
+           "--port", "8888", "--context", "1048576", "--parallel", "8",
+           "--max-tokens", "32768", "--kv-cache", "fp8"]
+
+
+def test_tensorfold_is_recognised_from_the_binary_name():
+    a = _adopted("tensorfold-glm53-spark:748a4e4e3e89", TF_ARGS,
+                 entrypoint=["/usr/local/bin/tensorfold-native"])
+    assert a.engine == "tensorfold", "ขึ้น unknown ทั้งที่ binary ชื่อ tensorfold-native"
+
+
+def test_tensorfold_is_recognised_from_the_image_name_alone():
+    """บางเครื่องเรียกผ่าน nvidia_entrypoint.sh — ชื่อ binary ไม่ได้อยู่ต้น argv"""
+    a = _adopted("tensorfold:source-imagelibs", TF_ARGS,
+                 entrypoint=["/opt/nvidia/nvidia_entrypoint.sh"])
+    assert a.engine == "tensorfold"
+
+
+def test_the_one_million_context_is_read_not_left_at_zero():
+    a = _adopted("tensorfold:source-imagelibs", TF_ARGS,
+                 entrypoint=["/usr/local/bin/tensorfold-native"])
+    assert a.context == 1048576, "context 0 ทำให้ fit/plan คิดขนาดผิดทั้งหมด"
+
+
+def test_context_flag_does_not_collide_with_context_length():
+    """`--context` กับ `--context-length` ต้องแยกกัน — `_argv_value` เทียบ token ตรงตัว
+
+    ถ้าวันหนึ่งมีใครเปลี่ยนไปเทียบแบบ prefix เทสนี้จะจับได้ทันที
+    """
+    sg = _adopted("org/sglang:v1",
+                  ["-m", "sglang.launch_server", "--context-length", "524288"])
+    assert sg.engine == "sglang" and sg.context == 524288
+
+
+def test_other_engines_are_untouched():
+    """เพิ่มคำใหม่ต้องไม่ไปแย่งของเดิม — tensorfold ไม่มีสตริงของ engine ไหนอยู่ข้างใน"""
+    assert _adopted("vllm/vllm-openai:v1", ["--max-model-len", "8192"]).engine == "vllm"
+    assert _adopted("org/llama.cpp:b1", ["--ctx-size", "4096"]).engine == "llamacpp"
+    assert _adopted("acme/mystery:1", ["--serve"], entrypoint=["/app/run"]).engine == "unknown"
