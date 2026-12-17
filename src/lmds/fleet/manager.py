@@ -770,6 +770,50 @@ def _first_published_port(ports: str) -> int:
     return 0
 
 
+def _port_from_words(words: list[str]) -> int:
+    """`--port 8888` หรือ `--port=8888` ใน argv → 8888 · ไม่มี/ไม่ใช่เลขพอร์ต → 0"""
+    for index, word in enumerate(words):
+        if word == "--port" and index + 1 < len(words):
+            value = words[index + 1]
+        elif word.startswith("--port="):
+            value = word.split("=", 1)[1]
+        else:
+            continue
+        if value.isdigit() and 0 < int(value) < 65536:
+            return int(value)
+    return 0
+
+
+def _host_network_port(container: str) -> int:
+    """พอร์ตของ container ที่ใช้ host network — อ่านจาก `--port` ใน argv ของมัน · 0 ถ้าไม่ใช่/ไม่รู้
+
+    container ที่รัน `--network host` ไม่มีพอร์ตให้ publish คอลัมน์ Ports ของ `docker ps` จึงว่าง
+    และ `_first_published_port` ได้ 0 · พอร์ตเป็น 0 ทุกอย่างที่ตามมาก็พังหมด: endpoint ว่าง
+    `_health_ok` ตอบ False โดยไม่ได้ถามเลย คอนโซลจึงโชว์ ":0 loading" ไปตลอดทั้งที่โมเดลตอบอยู่
+
+    เคสจริง 2026-12-17 บน spark-head: DeepSeek-V4.1 (TensorFold, 2 เครื่อง) ที่ kit ของมัน
+    สั่ง `docker run --network host … tensorfold-native serve … --port 8888` LIVE อยู่และ
+    sparkDash เห็นที่ 8888 แต่ LMDS ขึ้น `dsv41-1017-exl3-tf :0 loading`
+    (`GET :8888/health → 200` ไม่ต้องใช้ key)
+
+    เชื่อ argv เฉพาะเมื่อ NetworkMode เป็น host เท่านั้น — ถ้าไม่ใช่ `--port` คือพอร์ต *ข้างใน*
+    container ซึ่งเครื่องเรามองไม่เห็นถ้าไม่ได้ publish ไว้ เอามาแสดงจะเป็นพอร์ตที่ไม่มีใครฟังจริง
+    """
+    try:
+        proc = subprocess.run(
+            ["docker", "inspect", container, "--format",
+             "{{.HostConfig.NetworkMode}}\t{{join .Args \" \"}}"],
+            capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    if proc.returncode != 0:
+        return 0
+    mode, _, args = proc.stdout.strip().partition("\t")
+    if mode != "host":
+        return 0
+    return _port_from_words(args.split())
+
+
 def _orphan_docker(known_containers: set[str]) -> list[ServerInfo]:
     """container ที่รันอยู่แต่ไม่มีทะเบียน — ทั้งชื่อ lmds-* และของที่คนอื่นรันไว้เอง
 
@@ -898,6 +942,8 @@ def discover() -> list[ServerInfo]:
     known_containers = {s.container for s in servers if s.container}
     busy_ports = {s.port for s in servers if s.running and s.port}
     for orphan in [*_orphan_native(known_pids, busy_ports), *_orphan_docker(known_containers)]:
+        if orphan.mode == "docker" and orphan.running and not orphan.port and orphan.container:
+            orphan.port = _host_network_port(orphan.container)   # --network host: ไม่มีพอร์ตใน `docker ps`
         orphan.healthy = orphan.running and _server_healthy(orphan)
         servers.append(orphan)
 

@@ -1146,6 +1146,7 @@ body.rail-dragging { cursor: col-resize; user-select: none; }
     "runtime": "รันไทม์",
     "running": "รันอยู่",
     "loading": "กำลังขึ้น",
+    "running · no API port": "รันอยู่ · ไม่มีพอร์ต API",
     "stopped": "หยุดอยู่",
     "{total} bundles fleet-wide · {stopped} stopped": "ทั้งฟลีต {total} bundle · หยุดอยู่ {stopped}",
     "Needs attention": "ต้องดู",
@@ -3759,6 +3760,15 @@ function followJob(slug, jobId) {
 // = ต่อใหม่ครั้งเดียว · โหมด boot (เปิดเองตอน start/restart) = ปล่อยให้ EventSource ต่อใหม่ไปเรื่อย ๆ จนคำสั่งจบ
 // เพราะช่วงแรกยังไม่มี container ให้ตาม (controller บอกหนึ่งบรรทัดแล้วจบ 0)
 const LOG_ERROR_RE = /\bERROR\b|Traceback/;
+// ป้ายสถานะของโมเดล: running · loading · stopped
+// container นอก LMDS ที่รันอยู่แต่ไม่มีพอร์ต API (เช่น rank ที่สองของ TensorFold 2 เครื่อง `tf-dsv41-lanes`
+// ที่คุยกับ head ทาง RDMA ไม่ได้เปิด HTTP) ถาม health ไม่ได้เลย · เดิมขึ้น "loading" ตลอดไปทั้งที่มันทำงานปกติ
+// (เคสจริง 2026-12-17 spark-worker) — บอกตามที่รู้จริง: docker บอกว่ารันอยู่ และไม่มีพอร์ตให้ถาม
+function runLabel(m) {
+  if (!m.running) return "stopped";
+  if (m.healthy) return "running";
+  return m.external && !m.port ? "running · no API port" : "loading";
+}
 const LOG_ERROR_RE_I = /error loading model|unknown model architecture|CUDA out of memory|\bfailed\b/i;
 const LOG_MAX_LINES = 3000;
 const LIVE_TAIL = 200;
@@ -4967,8 +4977,8 @@ function nodeModelsMarkup(name, data) {
       // m.job แล้วป้าย "repair…" กลายเป็นปุ่ม download/start ที่กดได้ทั้งที่งานยังรัน (กดแล้วได้ 409) ·
       // งานที่หน้านี้กำลังตามอยู่ (ทั้งที่เพิ่งกดเอง และที่ /inventory บอกมาตอนโหลด) จึงใช้แทน
       const job = m.job && m.job.running ? m.job : followedNodeJob(name, m.slug);
-      const state = m.running ? (m.healthy ? "on" : "load") : "";
-      const label = T(m.running ? (m.healthy ? "running" : "loading")
+      const state = m.running ? (runLabel(m) === "loading" ? "load" : "on") : "";
+      const label = T(m.running ? runLabel(m)
         : (m.self_managed_weights ? "stopped · self-managed weights"
           : m.downloaded ? "stopped" : "not downloaded"));
       // ยังไม่มี weight = ปุ่มหลักคือ "โหลดไฟล์" ไม่ใช่ปล่อยว่างจนผู้ใช้ไม่รู้จะทำอะไรต่อ
@@ -8545,7 +8555,7 @@ function renderAllModels() {
   for (const [name, d] of lastNodeData) for (const m of ownModels(d.models)) all.push({ where: name, node: name, m });
   all.sort((a, b) => (b.m.running - a.m.running) || a.m.slug.localeCompare(b.m.slug));
   const rows = all.map(({ where, node, m }) => `<tr class="orow" data-node="${esc(node || "")}" data-slug="${esc(m.slug)}">
-      <td><span class="ov-pill ${m.running ? "on" : ""}"><i></i>${esc(T(m.running ? (m.healthy ? "running" : "loading") : "stopped"))}</span></td>
+      <td><span class="ov-pill ${m.running ? "on" : ""}"><i></i>${esc(T(runLabel(m)))}</span></td>
       <td class="mono" title="${esc(m.slug)}">${esc(m.slug.length > 40 ? m.slug.slice(0, 40) + "…" : m.slug)}</td>
       <td>${esc(where)}${node ? `<span class="dim"> · ${esc(siteLabel(siteOfNode(node)))}</span>` : ""}</td>
       <td><span class="tag">${esc(m.engine === "llamacpp" ? "llama.cpp" : m.engine === "vllm" ? "vLLM" : m.engine || "?")}</span></td>
