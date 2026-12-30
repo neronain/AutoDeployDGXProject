@@ -29,6 +29,7 @@ from __future__ import annotations
 import re
 import shlex
 from dataclasses import dataclass, field
+from pathlib import Path
 
 # ระดับความเสี่ยง — ใช้จัดกลุ่มในหน้าเว็บ ไม่ใช่แค่ป้ายสวย
 #   safe    เปิดแล้วแย่ลงไม่ได้ในทางปฏิบัติ · ยังต้อง restart เพื่อให้มีผล
@@ -252,13 +253,41 @@ def running_argv(container: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def drift_between(saved_args: str, live_args: str) -> list[str]:
-    """ธงที่รันอยู่จริงแต่ไม่ได้บันทึกไว้ — จะหายตอน restart ครั้งหน้า
+# ธงที่ controller ทุกตัวใส่ให้เองแน่นอน — ชั้นสำรองตอนอ่านไฟล์ controller ไม่ได้
+# (ไฟล์หาย · สิทธิ์ไม่ถึง · โมเดลที่ไม่ได้ deploy ผ่าน LMDS) · ไม่ใช่การจูนของใคร
+_ROUTINE_FLAGS = frozenset({
+    "--host", "--port", "--model", "--model-path", "--served-model-name", "--revision",
+    "--tokenizer", "--trust-remote-code", "--max-model-len", "--context", "--ctx-size",
+    "--gpu-memory-utilization", "--max-num-seqs", "--parallel", "--mem-fraction-static",
+    "--enable-auto-tool-choice", "--tool-call-parser", "--reasoning-parser",
+    "--name", "--backend", "--no-update-check", "--max-tokens",
+})
 
-    ดูเฉพาะธงที่ "หายไป" ไม่ใช่ที่เกินมา เพราะ controller เติมธงของตัวเองเข้าไปเป็นปกติ
-    (--host, --port, --served-model-name ฯลฯ) ซึ่งไม่ใช่การจูนของใคร
+
+def controller_flags(controller: str) -> set[str]:
+    """ธงที่ตัว controller ใส่ให้เองทุกครั้งที่ start — อ่านจากสคริปต์ตรง ๆ
+
+    `bundle.args` (extra_args) เป็นแค่ **ชั้นบนสุด** ที่ผู้ใช้เติม · ธงส่วนใหญ่ถูกฝังไว้ใน
+    สคริปต์ตั้งแต่ตอน generate และสร้างใหม่ทุกครั้งที่ start — ไม่ได้หายไปไหน
     """
-    import shlex
+    if not controller:
+        return set()
+    try:
+        text = Path(controller).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    return {m.group(0) for m in re.finditer(r"--[a-z0-9][a-z0-9-]*", text)}
+
+
+def drift_between(saved_args: str, live_args: str,
+                  controller: str = "", known: set[str] | None = None) -> list[str]:
+    """ธงที่รันอยู่จริงแต่ไม่มีใครบันทึกไว้ — จะหายตอน restart ครั้งหน้า
+
+    ต้องเทียบกับ **ทั้งสองชั้น**: extra_args ที่ผู้ใช้เติม *และ* ธงที่ฝังอยู่ใน controller
+    เอง · ตรวจบนฟลีตจริง 2026-12-30 แล้วพบว่าเทียบชั้นเดียวคือการร้องหมาป่า — ธงอย่าง
+    `--kv-cache-dtype` (dgx-spark03) และ `--runner` / `--convert` (embedding/reranker
+    ของ dgx-spark04) อยู่ใน controller ครบ ไม่เคยเสี่ยงหายเลย
+    """
     def flags(text: str) -> set[str]:
         try:
             tokens = shlex.split(text or "")
@@ -266,26 +295,22 @@ def drift_between(saved_args: str, live_args: str) -> list[str]:
             tokens = (text or "").split()
         return {t.split("=", 1)[0] for t in tokens if t.startswith("--")}
 
-    # ธงที่ controller ใส่ให้เองทุกครั้ง — ไม่ใช่การจูนที่ต้องบันทึก
-    routine = {
-        "--host", "--port", "--model", "--model-path", "--served-model-name", "--revision",
-        "--tokenizer", "--trust-remote-code", "--max-model-len", "--context", "--ctx-size",
-        "--gpu-memory-utilization", "--max-num-seqs", "--parallel", "--mem-fraction-static",
-        "--enable-auto-tool-choice", "--tool-call-parser", "--reasoning-parser",
-        "--name", "--backend", "--no-update-check",
-    }
-    return sorted(flags(live_args) - flags(saved_args) - routine)
+    recorded = (flags(saved_args) | _ROUTINE_FLAGS | (known or set())
+                | controller_flags(controller))
+    return sorted(flags(live_args) - recorded)
 
 
 def knobs_for(engine: str) -> tuple[Knob, ...]:
     return _CATALOG.get((engine or "").strip().lower(), ())
 
 
-def duplicate_flags(args: str) -> list[str]:
+def duplicate_flags(args: str, *, overrides: str = "") -> list[str]:
     """ธงที่ถูกใส่ซ้ำใน argv เดียวกัน — ตัวหลังทับตัวหน้าเงียบ ๆ
 
-    เจอจริง 2026-12-30 บน dgx-spark03: `--kv-cache-memory` สองครั้ง (5368709120 แล้ว
-    8053063680) · ไม่มีอะไรฟ้อง และคนอ่านค่าแรกจะเข้าใจผิดทั้งหมด
+    `overrides` คือ extra_args: ธงที่ซ้ำเพราะ extra_args ต่อท้ายทับค่าของ controller
+    **ไม่ใช่บั๊ก** แต่เป็นกลไกที่ `lmds set --extra-args` ออกแบบไว้แบบนั้น (ตรวจบน
+    dgx-spark03 2026-12-30: controller ใส่ --kv-cache-memory 5368709120 แล้ว bundle.args
+    ต่อท้าย 8053063680 — ตัวหลังชนะตามเจตนา) · จึงไม่ฟ้องธงที่อยู่ใน overrides
     """
     try:
         tokens = shlex.split(args or "")
@@ -296,7 +321,11 @@ def duplicate_flags(args: str) -> list[str]:
         if token.startswith("--"):
             name = token.split("=", 1)[0]
             seen[name] = seen.get(name, 0) + 1
-    return sorted(name for name, count in seen.items() if count > 1)
+    try:
+        skip = {t.split("=", 1)[0] for t in shlex.split(overrides or "") if t.startswith("--")}
+    except ValueError:
+        skip = set()
+    return sorted(name for name, count in seen.items() if count > 1 and name not in skip)
 
 
 def _present(probe: str, haystack: str) -> bool:
@@ -324,7 +353,8 @@ def is_pooling_model(args: str) -> bool:
 
 def optimize_plan(engine: str, *, current_args: str = "", current_env: str = "",
                   model_id: str = "", node_count: int = 1,
-                  has_draft_model: bool = False, running_args: str = "") -> dict:
+                  has_draft_model: bool = False, running_args: str = "",
+                  controller: str = "") -> dict:
     """→ {"apply", "already", "skip", "profiles", "warnings"}
 
     `apply` คือ knob ที่ยังไม่มีและใส่ได้ · `already` คือที่ตั้งไว้แล้ว (ต้องแสดงด้วย ไม่งั้น
@@ -373,9 +403,10 @@ def optimize_plan(engine: str, *, current_args: str = "", current_env: str = "",
 
     warnings = [
         f"ธง {name} ถูกใส่ซ้ำ — ตัวหลังทับตัวหน้าเงียบ ๆ ตรวจว่าตั้งใจหรือเปล่า"
-        for name in sorted(set(duplicate_flags(current_args)) | set(duplicate_flags(running_args)))
+        for name in sorted(set(duplicate_flags(current_args))
+                           | set(duplicate_flags(running_args, overrides=current_args)))
     ]
-    drift = drift_between(current_args, running_args) if running_args else []
+    drift = drift_between(current_args, running_args, controller) if running_args else []
     if drift:
         warnings.append(
             "กำลังรันด้วย " + " ".join(drift) + " แต่ bundle ไม่ได้บันทึกไว้ — "

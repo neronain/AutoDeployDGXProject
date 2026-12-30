@@ -800,6 +800,7 @@ def create_app(token: str = "") -> FastAPI:
             node_count=world,
             has_draft_model=bool(prof.get("drafter") or "--drafter" in args),
             running_args=running_argv(server.container) if server.running else "",
+            controller=server.controller or "",
         )}
 
     @app.get("/api/models/{slug}/memory", dependencies=guarded)

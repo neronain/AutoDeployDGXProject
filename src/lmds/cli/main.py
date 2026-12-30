@@ -2405,6 +2405,7 @@ def optimize_cmd(
         node_count=2 if ("_WORLD=" in env or "WORLD_SIZE=" in env) else 1,
         has_draft_model=bool(prof.get("drafter") or "--drafter" in args),
         running_args=running_argv(server.container) if server.running else "",
+        controller=server.controller or "",
     )
 
     console.print(f"[bold]{slug}[/bold]  engine [cyan]{server.engine or '?'}[/cyan]")

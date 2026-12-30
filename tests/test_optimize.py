@@ -168,19 +168,48 @@ SPARK03_LIVE = ("--revision ff433f54 --served-model-name nemotron --max-model-le
                 "--enable-auto-tool-choice --tool-call-parser hermes")
 
 
-def test_tuning_that_is_running_but_not_saved_is_reported():
-    """เคสจริง: รันด้วย fp8 KV อยู่ แต่ bundle ไม่ได้บันทึก — restart แล้วหาย"""
-    assert drift_between("", SPARK03_LIVE) == ["--kv-cache-dtype", "--kv-cache-memory"]
-    plan = optimize_plan("vllm", current_args="", running_args=SPARK03_LIVE)
-    assert any("จะหายตอน start ครั้งหน้า" in w for w in plan["warnings"])
-    assert plan["drift"] == ["--kv-cache-dtype", "--kv-cache-memory"]
+def test_flags_the_controller_itself_emits_are_not_called_drift(tmp_path):
+    """เคสจริง dgx-spark03 2026-12-30 — `--kv-cache-dtype` อยู่ใน controller ไม่เคยเสี่ยงหาย
+
+    เทียบกับ extra_args ชั้นเดียวคือการร้องหมาป่า: extra_args เป็นแค่ชั้นบนสุดที่ผู้ใช้เติม
+    ธงส่วนใหญ่ถูกฝังในสคริปต์ตั้งแต่ตอน generate และสร้างใหม่ทุกครั้งที่ start
+    """
+    ctl = tmp_path / "single.sh"
+    ctl.write_text('ARGS="--kv-cache-dtype fp8 --kv-cache-memory 5368709120"\n')
+    assert drift_between("--kv-cache-memory 8053063680", SPARK03_LIVE, str(ctl)) == []
+
+    # ไม่มี controller ให้ดู = เทียบได้แค่ชั้นเดียว ต้องยังฟ้องอยู่
+    assert "--kv-cache-dtype" in drift_between("", SPARK03_LIVE)
 
 
-def test_flags_the_controller_always_adds_are_not_called_drift():
-    """--host/--port/--served-model-name ฯลฯ controller ใส่เองทุกครั้ง ไม่ใช่การจูนที่ต้องบันทึก"""
-    routine_only = ("--host 0.0.0.0 --port 8000 --served-model-name m --max-model-len 262144 "
-                    "--gpu-memory-utilization 0.73 --tool-call-parser hermes")
-    assert drift_between("", routine_only) == []
+def test_a_flag_nobody_recorded_is_still_reported(tmp_path):
+    """ของที่ควรฟ้องจริง ๆ ต้องไม่หายไปพร้อมกับการแก้ false positive"""
+    ctl = tmp_path / "single.sh"
+    ctl.write_text('ARGS="--kv-cache-memory 5368709120"\n')
+    live = SPARK03_LIVE + " --enable-prefix-caching"
+    assert drift_between("", live, str(ctl)) == ["--enable-prefix-caching", "--kv-cache-dtype"]
+
+
+def test_a_missing_controller_file_does_not_raise(tmp_path):
+    assert drift_between("", SPARK03_LIVE, str(tmp_path / "ไม่มีจริง.sh"))
+
+
+def test_extra_args_overriding_the_controller_is_not_called_a_duplicate():
+    """กลไกที่ออกแบบไว้: controller ใส่ค่าของมัน แล้ว bundle.args ต่อท้ายทับ ตัวหลังชนะ
+
+    ตรวจบน dgx-spark03 จริง: controller มี --kv-cache-memory 5368709120 · bundle.args มี
+    8053063680 · argv ที่รันจึงมีสองครั้งโดยตั้งใจ ไม่ใช่ความผิดพลาดที่ต้องเตือน
+    """
+    assert duplicate_flags(SPARK03_LIVE) == ["--kv-cache-memory"]
+    assert duplicate_flags(SPARK03_LIVE, overrides="--kv-cache-memory 8053063680") == []
+    plan = optimize_plan("vllm", current_args="--kv-cache-memory 8053063680",
+                         running_args=SPARK03_LIVE)
+    assert not any("ซ้ำ" in w for w in plan["warnings"]), plan["warnings"]
+
+
+def test_a_real_duplicate_inside_one_layer_is_still_reported():
+    """ซ้ำกันเองในชั้นเดียวกัน = ของจริงที่ต้องเตือน"""
+    assert duplicate_flags("--max-num-seqs 3 --max-num-seqs 8") == ["--max-num-seqs"]
 
 
 def test_what_is_running_counts_as_already_on():
@@ -188,12 +217,6 @@ def test_what_is_running_counts_as_already_on():
     plan = optimize_plan("vllm", current_args="", running_args=SPARK03_LIVE)
     assert "fp8_kv" in {i["key"] for i in plan["already"]}
     assert "fp8_kv" not in {i["key"] for i in plan["apply"]}
-
-
-def test_a_duplicate_in_the_running_argv_is_reported_too():
-    """`--kv-cache-memory` ซ้ำอยู่ใน argv ที่รันจริง ไม่ใช่ในที่บันทึกไว้"""
-    plan = optimize_plan("vllm", current_args="", running_args=SPARK03_LIVE)
-    assert any("--kv-cache-memory" in w and "ซ้ำ" in w for w in plan["warnings"])
 
 
 def test_no_running_argv_means_no_drift_claim():
