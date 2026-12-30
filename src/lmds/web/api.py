@@ -767,6 +767,40 @@ def create_app(token: str = "") -> FastAPI:
             projector=bool(mm.get("projector_files")),
         )}
 
+    @app.get("/api/models/{slug}/optimize", dependencies=guarded)
+    def model_optimize(slug: str) -> dict:
+        """เมนู Optimize — การจูนที่รันผ่านจริงบนฟลีตนี้ ที่ bundle นี้ยังไม่ได้ใช้
+
+        ผู้ใช้ 2026-12-30: "บ้างตัวผมมีการปรับจูนการทำงานไป … ทำเป็นเมนู optimize ได้ไหม
+        หากบ้างครั้งลูกค้าหรือทีมงานผมมีการอยากได้จูนนิ่งแบบผม ไม่ว่าจะเป็น prompt cache
+        หรืออื่น ๆ" · ความรู้นั้นอยู่ใน argv/env ของคอนเทนเนอร์ที่รันอยู่เท่านั้น — endpoint
+        นี้คือสะพานออกมา เหมือนที่ settings/suggest เป็นสะพานของ parser/image
+
+        เสนออย่างเดียว ไม่บันทึกและไม่ restart · ผู้ใช้กดเลือกแล้วค่อยส่งเข้า PUT /settings
+        """
+        from pathlib import Path as _Path
+
+        from lmds.fleet import bundle_profile, find
+        from lmds.fleet.bundle_settings import read
+        from lmds.fleet.optimize import optimize_plan
+        server = find(slug)
+        if server is None or not server.controller:
+            raise HTTPException(status_code=404, detail=f"ไม่รู้จัก {slug}")
+        saved = read(_Path(server.controller).parent) or {}
+        prof = bundle_profile(server.controller) or {}
+        model = prof.get("model") or {}
+        env = saved.get("engine_env") or ""
+        args = saved.get("extra_args") or ""
+        # โมเดลที่แบ่งหลายเครื่องบอกตัวเองผ่าน env (TF_GLM_WORLD=2) ไม่ใช่ argv
+        world = 2 if "_WORLD=" in env or "WORLD_SIZE=" in env else 1
+        return {"slug": slug, "engine": server.engine, **optimize_plan(
+            server.engine or "",
+            current_args=args, current_env=env,
+            model_id=model.get("id") or server.model_id or "",
+            node_count=world,
+            has_draft_model=bool(prof.get("drafter") or "--drafter" in args),
+        )}
+
     @app.get("/api/models/{slug}/memory", dependencies=guarded)
     def model_memory(slug: str) -> dict:
         """ข้อเท็จจริงสำหรับบรรทัด "ต้องใช้แรมเท่าไร" ใต้ฟอร์ม settings (เลขคณิตทำที่หน้าเว็บ)"""

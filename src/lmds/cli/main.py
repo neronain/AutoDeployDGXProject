@@ -2377,6 +2377,73 @@ def _print_fit_table(plan: dict) -> None:
         console.print("จะเขียน: " + " · ".join(f"{k}={v}" for k, v in plan["settings"].items()))
 
 
+@app.command("optimize")
+def optimize_cmd(
+    slug: str = typer.Argument(..., help="ชื่อ bundle", autocompletion=_complete_slug),
+) -> None:
+    """การจูนที่รันผ่านจริงบนฟลีตนี้ ที่ bundle นี้ยังไม่ได้ใช้ — เสนออย่างเดียว ไม่บันทึก
+
+    ค่าทุกตัวเก็บจากเครื่องจริง ไม่ได้คัดจากเอกสาร · กดใช้ด้วย `lmds set <slug> --extra-args ...`
+    """
+    from pathlib import Path as _Path
+
+    from lmds.fleet import bundle_profile, find
+    from lmds.fleet.bundle_settings import read
+    from lmds.fleet.optimize import optimize_plan
+
+    server = find(slug)
+    if server is None or not server.controller:
+        console.print(f"[red]ไม่รู้จัก {slug}[/red]")
+        raise typer.Exit(1)
+    saved = read(_Path(server.controller).parent) or {}
+    prof = bundle_profile(server.controller) or {}
+    args = saved.get("extra_args") or ""
+    env = saved.get("engine_env") or ""
+    plan = optimize_plan(
+        server.engine or "", current_args=args, current_env=env,
+        model_id=((prof.get("model") or {}).get("id") or server.model_id or ""),
+        node_count=2 if ("_WORLD=" in env or "WORLD_SIZE=" in env) else 1,
+        has_draft_model=bool(prof.get("drafter") or "--drafter" in args),
+    )
+
+    console.print(f"[bold]{slug}[/bold]  engine [cyan]{server.engine or '?'}[/cyan]")
+    for warning in plan["warnings"]:
+        console.print(f"  [yellow]⚠ {warning}[/yellow]")
+
+    if plan["already"]:
+        console.print("\n[green]เปิดอยู่แล้ว[/green]")
+        for item in plan["already"]:
+            console.print(f"  [green]✓[/green] {item['title']}")
+
+    if plan["apply"]:
+        console.print("\n[bold]ยังไม่ได้ใช้[/bold]")
+        for item in plan["apply"]:
+            mark = {"safe": "[green]ปลอดภัย[/green]", "memory": "[yellow]แลกแรม[/yellow]",
+                    "model": "[yellow]ขึ้นกับโมเดล[/yellow]"}.get(item["risk"], item["risk"])
+            console.print(f"\n  [cyan]{item['title']}[/cyan]  {mark}")
+            console.print(f"    ได้: {item['why']}")
+            console.print(f"    [dim]เสีย: {item['cost']}[/dim]")
+            console.print(f"    [dim]ผ่านจริงที่: {item['proven_on']}[/dim]")
+            if item["flag"]:
+                console.print(f"    [dim]lmds set {slug} --extra-args '{item['flag']}'[/dim]")
+
+    for item in plan["skip"]:
+        console.print(f"\n  [dim]— {item['title']}: {item['reason']}[/dim]")
+
+    for prof_item in plan["profiles"]:
+        fit = "[green]ตรงกับตระกูลโมเดลนี้[/green]" if prof_item["fits_model"] else "[dim]คนละตระกูล[/dim]"
+        console.print(f"\n[bold]ชุดจูน:[/bold] {prof_item['title']}  {fit}")
+        console.print(f"  ตั้งไว้แล้ว {prof_item['env_present']}/{prof_item['env_total']} ตัว"
+                      f"  [dim]· ผ่านจริงที่ {prof_item['proven_on']}[/dim]")
+        for note in prof_item["notes"]:
+            console.print(f"  [yellow]·[/yellow] {note}")
+        console.print(f"  [dim]lmds set {slug} --engine-env '{prof_item['env']}'[/dim]")
+
+    if not plan["apply"] and not plan["profiles"]:
+        console.print("\n[green]ไม่มีอะไรให้เสนอเพิ่ม[/green]")
+    console.print("\n[dim]ทุกค่าต้อง restart ถึงมีผล · ไม่มีอะไรถูกบันทึกจากคำสั่งนี้[/dim]")
+
+
 @app.command("fit")
 def fit_cmd(
     slug: str = typer.Argument(..., help="ชื่อ bundle", autocompletion=_complete_slug),
