@@ -564,6 +564,60 @@ def _health_ok(port: int, engine: str = "", host: str = "127.0.0.1") -> bool:
         return False
 
 
+# เครื่องยนต์ที่ "บอกชื่อตัวเอง" ใน /v1/models — ตรวจบนฟลีตนี้จริง 2026-12-30
+#
+#   TensorFold  owned_by=tensorfold  · /metrics ขึ้นต้น tensorfold:
+#   vLLM        owned_by=vllm        · /metrics ขึ้นต้น vllm:        · /version บอกเลขรุ่น
+#   SGLang      owned_by=sglang      · /metrics ขึ้นต้น sglang:      · /get_server_info 200
+#
+# ไอเดียมาจาก sparkDash (MiaAI-Lab) ที่ทำ "positive-signature first": ถามตัวเซิร์ฟเวอร์
+# แทนการเดาจากชื่อ image/argv · ของเขายิงทีละ endpoint ต่อเครื่องยนต์ แต่บนฟลีตนี้
+# ทั้งสามตัวตอบ owned_by เป็นชื่อตัวเอง จึงเรียกครั้งเดียวพอ
+_OWNED_BY_ENGINES = frozenset({"tensorfold", "vllm", "sglang", "llamacpp", "sgl-kernel"})
+
+
+def engine_from_http(port: int, host: str = "127.0.0.1", timeout: float = 2.5) -> str:
+    """ถาม *ตัวเซิร์ฟเวอร์* ว่าเป็นเครื่องยนต์อะไร — "" ถ้าตอบไม่ได้/ไม่รู้จัก
+
+    แม่นกว่าการจับคำในชื่อ image หรือ argv เพราะชื่อโมเดลก็มีชื่อเครื่องยนต์ติดมาได้
+    (เคสจริง: `Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold` เสิร์ฟด้วย image ghcr คนละตัว
+    — ดู `Adopted.engine` ใน fleet/adopt.py)
+
+    ใช้ `/v1/models` เพราะโค้ดนี้พิสูจน์ไว้เองแล้วว่า**ไม่ปลุก GPU** ต่างจาก `/health`
+    ของ SGLang ที่รันโมเดลจริงหนึ่งรอบทุกครั้ง (ดู `_health_ok`) · การ "รู้ว่าเป็นอะไร"
+    จึงไม่ควรแลกด้วยการทำให้ GPU ทำงาน
+    """
+    if not port:
+        return ""
+    try:
+        reply = httpx.get(f"http://{_url_host(host or '127.0.0.1')}:{port}/v1/models",
+                          timeout=timeout)
+        if reply.status_code != 200:
+            return ""
+        data = reply.json()
+    except (httpx.HTTPError, ValueError):
+        return ""
+    entries = (data or {}).get("data") if isinstance(data, dict) else None
+    for entry in entries or []:
+        owner = str((entry or {}).get("owned_by") or "").strip().lower()
+        if owner in _OWNED_BY_ENGINES:
+            return "llamacpp" if owner == "sgl-kernel" else owner
+    return ""
+
+
+def _name_engine_over_http(info: "ServerInfo") -> None:
+    """เติมชื่อเครื่องยนต์จากคำตอบของเซิร์ฟเวอร์ เมื่อตารางจับคำตอบไม่ได้
+
+    เรียกเฉพาะตอนยังไม่รู้ จึงไม่เพิ่ม request ให้ตัวที่รู้อยู่แล้ว · และ **ไม่ลดชั้น**
+    ของที่ระบุได้แล้ว ซึ่งเป็นกฎที่ sparkDash เตือนไว้: เซิร์ฟเวอร์บางตัวตอบ 200 ทุก path
+    """
+    if not info.running or info.engine not in ("", "?", "unknown"):
+        return
+    named = engine_from_http(info.port, info.local_host)
+    if named:
+        info.engine = named
+
+
 def _running_bind(info: "ServerInfo") -> str:
     """`--host` ที่ process ที่รันอยู่ถูกสั่งไว้จริง — "" ถ้าไม่รัน/อ่านไม่ได้/ไม่ได้ระบุ"""
     words = _running_words(info)
@@ -919,6 +973,7 @@ def discover() -> list[ServerInfo]:
         else:
             info.running = _container_running(info.container)
         info.healthy = info.running and _server_healthy(info)
+        _name_engine_over_http(info)
 
         # ทะเบียนของ bundle ที่ "ไม่เคยถูก start" และ controller ก็ไม่อยู่แล้ว = ตายสนิท
         # เกิดตอน generate ไว้ที่อื่นแล้วลบทิ้ง (เครื่อง hub ที่ใช้สร้างอย่างเดียวจะเต็มไปด้วยรายการปลอม)
@@ -945,6 +1000,7 @@ def discover() -> list[ServerInfo]:
         if orphan.mode == "docker" and orphan.running and not orphan.port and orphan.container:
             orphan.port = _host_network_port(orphan.container)   # --network host: ไม่มีพอร์ตใน `docker ps`
         orphan.healthy = orphan.running and _server_healthy(orphan)
+        _name_engine_over_http(orphan)
         servers.append(orphan)
 
     # bundle ที่อยู่บนดิสก์แต่ยังไม่เคย start — ต้องเห็นด้วย ไม่งั้น deploy เสร็จแล้วไปต่อไม่ถูก
