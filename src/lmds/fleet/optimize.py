@@ -53,6 +53,8 @@ class Knob:
     detect: tuple[str, ...] = field(default_factory=tuple)
     needs_multi_node: bool = False
     needs_draft_model: bool = False
+    # knob ที่มีความหมายเฉพาะตอน generate ข้อความ — embedding/reranker ไม่ decode ทีละโทเคน
+    decode_only: bool = False
 
     @property
     def probes(self) -> tuple[str, ...]:
@@ -70,17 +72,18 @@ _VLLM: tuple[Knob, ...] = (
              "และบทสนทนาต่อเนื่องได้ประโยชน์มากที่สุด",
          cost="กิน KV cache เพิ่มเพื่อเก็บ prefix ที่ใช้ซ้ำ · ถ้า KV ตึงอยู่แล้วจะได้ "
               "slot พร้อมกันน้อยลง",
-         proven_on="dgx-spark04 (qwen3.6-35b-a3b-nvfp4)", risk=RISK_MEMORY),
+         proven_on="dgx-spark04 (qwen3.6-35b-a3b-nvfp4)", risk=RISK_MEMORY,
+         decode_only=True),
     Knob("async_sched", "vllm", "--async-scheduling",
          title="Async scheduling",
          why="ซ้อนการจัดคิวรอบถัดไปกับการคำนวณรอบนี้ ลดช่วง GPU ว่างระหว่าง step",
          cost="ไม่มีผลกับงานที่มี request เดียว ๆ · ช่วยตอนมีหลาย request พร้อมกัน",
-         proven_on="dgx-spark04", risk=RISK_SAFE),
+         proven_on="dgx-spark04", risk=RISK_SAFE, decode_only=True),
     Knob("fp8_kv", "vllm", "--kv-cache-dtype fp8",
          title="KV cache แบบ fp8",
          why="KV ใช้แรมครึ่งเดียวของ fp16 — แลกเป็น context ยาวขึ้นหรือ slot มากขึ้น",
          cost="ความแม่นยำลดเล็กน้อย · บาง kernel ยังไม่รองรับ fp8 KV กับทุกโมเดล",
-         proven_on="dgx-spark03 + dgx-spark04", risk=RISK_MODEL),
+         proven_on="dgx-spark03 + dgx-spark04", risk=RISK_MODEL, decode_only=True),
     Knob("fast_load", "vllm", "--load-format fastsafetensors",
          title="โหลด weight เร็วขึ้น",
          why="อ่าน safetensors แบบขนาน ลดเวลา start ของโมเดลใหญ่",
@@ -91,7 +94,7 @@ _VLLM: tuple[Knob, ...] = (
          title="Speculative decoding (MTP)",
          why="โมเดลที่มีหัว MTP ทายโทเคนล่วงหน้าได้เอง decode เร็วขึ้นโดยไม่ต้องมีโมเดลที่สอง",
          cost="ต้องเป็นโมเดลที่เทรนหัว MTP มาด้วย · ใส่กับโมเดลที่ไม่มีหัวนี้ = start ล้ม",
-         proven_on="dgx-spark04 (qwen3.6-35b-a3b)", risk=RISK_MODEL,
+         proven_on="dgx-spark04 (qwen3.6-35b-a3b)", risk=RISK_MODEL, decode_only=True,
          detect=("--speculative-config", "--speculative-model", "--speculative_config")),
 )
 
@@ -107,13 +110,13 @@ _SGLANG: tuple[Knob, ...] = (
          title="จำกัด CUDA graph ของ decode",
          why="จับ graph เฉพาะ batch เล็กที่ใช้จริง ลดเวลา warm-up และแรมที่ graph กิน",
          cost="batch ใหญ่กว่าค่านี้จะไม่ได้ใช้ graph · ตั้งต่ำไปเสียความเร็วตอนคนใช้เยอะ",
-         proven_on="FT04", risk=RISK_MEMORY),
+         proven_on="FT04", risk=RISK_MEMORY, decode_only=True),
     Knob("dspark_spec", "sglang", "--speculative-algorithm DSPARK",
          title="Speculative decoding (DSPARK)",
          why="ใช้ draft model แยกช่วยทายโทเคน — เร็วขึ้นชัดกับงาน decode ยาว",
          cost="ต้องมี draft model อยู่บนเครื่องและชี้ path ให้ถูก · ขาดไฟล์ = start ล้ม",
          proven_on="FT04 (+ NVFP4-DSpark draft, block size 3)", risk=RISK_MODEL,
-         needs_draft_model=True,
+         needs_draft_model=True, decode_only=True,
          detect=("--speculative-algorithm", "--speculative-draft-model-path")),
     Knob("mamba_fp16", "sglang", "--mamba-ssm-dtype float16",
          title="Mamba SSM เป็น float16",
@@ -307,6 +310,18 @@ def _present(probe: str, haystack: str) -> bool:
     return re.search(rf"(?:^|\s){re.escape(probe)}(?:[\s=]|$)", haystack or "") is not None
 
 
+def is_pooling_model(args: str) -> bool:
+    """โมเดล embedding/reranker — ไม่ decode ทีละโทเคน จึงไม่มี prefix cache หรือ speculative
+
+    vLLM บอกผ่าน `--runner pooling` หรือ `--convert embed|classify`
+    เคสจริง dgx-spark04 2026-12-30: เมนูเสนอ MTP speculative ให้ qwen3-embedding-8b กับ
+    qwen3-reranker-4b ซึ่งใส่ไปแล้ว start ไม่ขึ้นเลย — ข้อผิดที่เจอตอนเอาไปลองกับของจริง
+    """
+    text = (args or "").lower()
+    return ("--runner pooling" in text or "--convert embed" in text
+            or "--convert classify" in text)
+
+
 def optimize_plan(engine: str, *, current_args: str = "", current_env: str = "",
                   model_id: str = "", node_count: int = 1,
                   has_draft_model: bool = False, running_args: str = "") -> dict:
@@ -318,6 +333,7 @@ def optimize_plan(engine: str, *, current_args: str = "", current_env: str = "",
     """
     # ของที่รันอยู่จริงนับว่า "มีแล้ว" ด้วย — ไม่งั้นเมนูจะเสนอสิ่งที่เปิดอยู่ตรงหน้า
     haystack = f"{current_args or ''} {current_env or ''} {running_args or ''}"
+    pooling = is_pooling_model(f"{current_args or ''} {running_args or ''}")
     apply_now: list[dict] = []
     already: list[dict] = []
     skipped: list[dict] = []
@@ -330,6 +346,10 @@ def optimize_plan(engine: str, *, current_args: str = "", current_env: str = "",
         }
         if any(_present(probe, haystack) for probe in knob.probes):
             already.append(item)
+            continue
+        if knob.decode_only and pooling:
+            skipped.append({**item, "reason": "เป็นโมเดล embedding/reranker — ไม่ได้ generate "
+                                              "ทีละโทเคน knob นี้จึงไม่มีความหมาย"})
             continue
         if knob.needs_multi_node and node_count < 2:
             skipped.append({**item, "reason": "โมเดลนี้รันเครื่องเดียว — knob นี้มีไว้ให้โมเดลที่กระจายหลายเครื่อง"})

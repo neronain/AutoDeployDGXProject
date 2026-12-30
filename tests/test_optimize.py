@@ -201,3 +201,45 @@ def test_no_running_argv_means_no_drift_claim():
     plan = optimize_plan("vllm", current_args=SPARK04, running_args="")
     assert plan["drift"] == []
     assert not any("จะหายตอน start" in w for w in plan["warnings"])
+
+
+# ──────────── embedding / reranker ไม่ใช่โมเดลที่ generate (เคส dgx-spark04) ────────────
+
+from lmds.fleet.optimize import is_pooling_model  # noqa: E402
+
+# argv จริงของ qwen3-reranker-4b บน dgx-spark04
+RERANKER_LIVE = ("--served-model-name qwen3-reranker-4b --runner pooling --convert classify "
+                 "--hf-overrides {} --chat-template /x.jinja --host 0.0.0.0 --port 8011")
+
+
+def test_a_pooling_model_is_recognised():
+    assert is_pooling_model(RERANKER_LIVE)
+    assert is_pooling_model("--runner pooling")
+    assert is_pooling_model("--convert embed")
+    assert not is_pooling_model(SPARK04)
+
+
+def test_decode_knobs_are_not_offered_to_an_embedding_model():
+    """ใส่ MTP speculative ให้โมเดล embedding = start ไม่ขึ้น
+
+    ข้อผิดที่เจอตอนเอา `lmds optimize` ไปลองกับ bundle จริงบน dgx-spark04 2026-12-30
+    """
+    plan = optimize_plan("vllm", current_args="", running_args=RERANKER_LIVE)
+    offered = {i["key"] for i in plan["apply"]}
+    assert "mtp_spec" not in offered, "เสนอ speculative ให้โมเดลที่ไม่ generate"
+    assert "prefix_cache" not in offered
+    assert "fp8_kv" not in offered
+    reasons = {i["key"]: i["reason"] for i in plan["skip"]}
+    assert "embedding/reranker" in reasons["mtp_spec"]
+
+
+def test_a_pooling_model_still_gets_the_knobs_that_apply():
+    """`--load-format fastsafetensors` ช่วยตอนโหลด weight — ไม่เกี่ยวกับ decode"""
+    plan = optimize_plan("vllm", current_args="", running_args=RERANKER_LIVE)
+    assert "fast_load" in {i["key"] for i in plan["apply"]}
+
+
+def test_a_generative_model_is_unaffected_by_the_pooling_guard():
+    plan = optimize_plan("vllm", current_args=SPARK03)
+    assert {i["key"] for i in plan["apply"]} == {
+        "prefix_cache", "async_sched", "fast_load", "mtp_spec"}
