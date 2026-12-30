@@ -2389,7 +2389,7 @@ def optimize_cmd(
 
     from lmds.fleet import bundle_profile, find
     from lmds.fleet.bundle_settings import read
-    from lmds.fleet.optimize import optimize_plan
+    from lmds.fleet.optimize import optimize_plan, running_argv
 
     server = find(slug)
     if server is None or not server.controller:
@@ -2404,6 +2404,7 @@ def optimize_cmd(
         model_id=((prof.get("model") or {}).get("id") or server.model_id or ""),
         node_count=2 if ("_WORLD=" in env or "WORLD_SIZE=" in env) else 1,
         has_draft_model=bool(prof.get("drafter") or "--drafter" in args),
+        running_args=running_argv(server.container) if server.running else "",
     )
 
     console.print(f"[bold]{slug}[/bold]  engine [cyan]{server.engine or '?'}[/cyan]")

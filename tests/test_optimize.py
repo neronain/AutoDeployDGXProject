@@ -155,3 +155,49 @@ def test_an_unknown_engine_says_so_instead_of_pretending():
     plan = optimize_plan("ollama")
     assert plan["apply"] == [] and plan["profiles"] == []
     assert any("ollama" in w for w in plan["warnings"])
+
+
+# ──────────────── บันทึกไว้ vs รันอยู่จริง (เคส dgx-spark03) ─────────────────
+
+from lmds.fleet.optimize import drift_between  # noqa: E402
+
+# argv ที่ dgx-spark03 **รันอยู่จริง** — มี fp8 KV แต่ bundle ไม่ได้บันทึกไว้
+SPARK03_LIVE = ("--revision ff433f54 --served-model-name nemotron --max-model-len 262144 "
+                "--gpu-memory-utilization 0.73 --max-num-seqs 3 --host 0.0.0.0 --port 8000 "
+                "--kv-cache-memory 5368709120 --kv-cache-dtype fp8 --kv-cache-memory 8053063680 "
+                "--enable-auto-tool-choice --tool-call-parser hermes")
+
+
+def test_tuning_that_is_running_but_not_saved_is_reported():
+    """เคสจริง: รันด้วย fp8 KV อยู่ แต่ bundle ไม่ได้บันทึก — restart แล้วหาย"""
+    assert drift_between("", SPARK03_LIVE) == ["--kv-cache-dtype", "--kv-cache-memory"]
+    plan = optimize_plan("vllm", current_args="", running_args=SPARK03_LIVE)
+    assert any("จะหายตอน start ครั้งหน้า" in w for w in plan["warnings"])
+    assert plan["drift"] == ["--kv-cache-dtype", "--kv-cache-memory"]
+
+
+def test_flags_the_controller_always_adds_are_not_called_drift():
+    """--host/--port/--served-model-name ฯลฯ controller ใส่เองทุกครั้ง ไม่ใช่การจูนที่ต้องบันทึก"""
+    routine_only = ("--host 0.0.0.0 --port 8000 --served-model-name m --max-model-len 262144 "
+                    "--gpu-memory-utilization 0.73 --tool-call-parser hermes")
+    assert drift_between("", routine_only) == []
+
+
+def test_what_is_running_counts_as_already_on():
+    """ห้ามเสนอสิ่งที่เปิดอยู่ตรงหน้า แม้ bundle จะไม่ได้บันทึกไว้"""
+    plan = optimize_plan("vllm", current_args="", running_args=SPARK03_LIVE)
+    assert "fp8_kv" in {i["key"] for i in plan["already"]}
+    assert "fp8_kv" not in {i["key"] for i in plan["apply"]}
+
+
+def test_a_duplicate_in_the_running_argv_is_reported_too():
+    """`--kv-cache-memory` ซ้ำอยู่ใน argv ที่รันจริง ไม่ใช่ในที่บันทึกไว้"""
+    plan = optimize_plan("vllm", current_args="", running_args=SPARK03_LIVE)
+    assert any("--kv-cache-memory" in w and "ซ้ำ" in w for w in plan["warnings"])
+
+
+def test_no_running_argv_means_no_drift_claim():
+    """โมเดลที่ไม่ได้รันอยู่ — ห้ามเดาว่า drift"""
+    plan = optimize_plan("vllm", current_args=SPARK04, running_args="")
+    assert plan["drift"] == []
+    assert not any("จะหายตอน start" in w for w in plan["warnings"])

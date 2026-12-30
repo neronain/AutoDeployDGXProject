@@ -229,6 +229,51 @@ _CATALOG: dict[str, tuple[Knob, ...]] = {
 }
 
 
+def running_argv(container: str) -> str:
+    """argv ที่คอนเทนเนอร์กำลังรันอยู่จริง — "" ถ้าอ่านไม่ได้
+
+    ต่างจาก extra_args ที่บันทึกไว้กับ bundle: ของที่รันอยู่คือสิ่งที่ "ทำงานตอนนี้"
+    ส่วนที่บันทึกไว้คือสิ่งที่ "จะได้ตอน start ครั้งหน้า" · สองอันนี้ไม่ตรงกันได้ และเมื่อไม่ตรง
+    การจูนที่ทำไว้ด้วยมือจะหายตอน restart โดยไม่มีอะไรเตือน (เคสจริง dgx-spark03
+    2026-12-30: รันด้วย --kv-cache-dtype fp8 แต่ bundle ไม่ได้บันทึกไว้)
+    """
+    if not container:
+        return ""
+    import subprocess
+    try:
+        done = subprocess.run(
+            ["docker", "inspect", container, "--format", "{{join .Args \" \"}}"],
+            capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def drift_between(saved_args: str, live_args: str) -> list[str]:
+    """ธงที่รันอยู่จริงแต่ไม่ได้บันทึกไว้ — จะหายตอน restart ครั้งหน้า
+
+    ดูเฉพาะธงที่ "หายไป" ไม่ใช่ที่เกินมา เพราะ controller เติมธงของตัวเองเข้าไปเป็นปกติ
+    (--host, --port, --served-model-name ฯลฯ) ซึ่งไม่ใช่การจูนของใคร
+    """
+    import shlex
+    def flags(text: str) -> set[str]:
+        try:
+            tokens = shlex.split(text or "")
+        except ValueError:
+            tokens = (text or "").split()
+        return {t.split("=", 1)[0] for t in tokens if t.startswith("--")}
+
+    # ธงที่ controller ใส่ให้เองทุกครั้ง — ไม่ใช่การจูนที่ต้องบันทึก
+    routine = {
+        "--host", "--port", "--model", "--model-path", "--served-model-name", "--revision",
+        "--tokenizer", "--trust-remote-code", "--max-model-len", "--context", "--ctx-size",
+        "--gpu-memory-utilization", "--max-num-seqs", "--parallel", "--mem-fraction-static",
+        "--enable-auto-tool-choice", "--tool-call-parser", "--reasoning-parser",
+        "--name", "--backend", "--no-update-check",
+    }
+    return sorted(flags(live_args) - flags(saved_args) - routine)
+
+
 def knobs_for(engine: str) -> tuple[Knob, ...]:
     return _CATALOG.get((engine or "").strip().lower(), ())
 
@@ -264,14 +309,15 @@ def _present(probe: str, haystack: str) -> bool:
 
 def optimize_plan(engine: str, *, current_args: str = "", current_env: str = "",
                   model_id: str = "", node_count: int = 1,
-                  has_draft_model: bool = False) -> dict:
+                  has_draft_model: bool = False, running_args: str = "") -> dict:
     """→ {"apply", "already", "skip", "profiles", "warnings"}
 
     `apply` คือ knob ที่ยังไม่มีและใส่ได้ · `already` คือที่ตั้งไว้แล้ว (ต้องแสดงด้วย ไม่งั้น
     ผู้ใช้ไม่รู้ว่าอะไรเปิดอยู่) · `skip` คือที่ไม่เหมาะกับเครื่อง/โมเดลนี้ พร้อมเหตุผล ·
     `profiles` คือชุดจูนยกชุดสำหรับ engine ที่จูนเป็นชุด (TensorFold)
     """
-    haystack = f"{current_args or ''} {current_env or ''}"
+    # ของที่รันอยู่จริงนับว่า "มีแล้ว" ด้วย — ไม่งั้นเมนูจะเสนอสิ่งที่เปิดอยู่ตรงหน้า
+    haystack = f"{current_args or ''} {current_env or ''} {running_args or ''}"
     apply_now: list[dict] = []
     already: list[dict] = []
     skipped: list[dict] = []
@@ -307,14 +353,19 @@ def optimize_plan(engine: str, *, current_args: str = "", current_env: str = "",
 
     warnings = [
         f"ธง {name} ถูกใส่ซ้ำ — ตัวหลังทับตัวหน้าเงียบ ๆ ตรวจว่าตั้งใจหรือเปล่า"
-        for name in duplicate_flags(current_args)
+        for name in sorted(set(duplicate_flags(current_args)) | set(duplicate_flags(running_args)))
     ]
+    drift = drift_between(current_args, running_args) if running_args else []
+    if drift:
+        warnings.append(
+            "กำลังรันด้วย " + " ".join(drift) + " แต่ bundle ไม่ได้บันทึกไว้ — "
+            "การจูนนี้จะหายตอน start ครั้งหน้า · บันทึกด้วย lmds set <slug> --extra-args")
     if not knobs_for(engine) and not profiles:
         warnings.append(
             f"ยังไม่มีสูตรจูนของ engine '{engine}' — ตารางนี้เก็บเฉพาะค่าที่รันผ่านจริงบนฟลีตนี้ "
             "ไม่ได้คัดมาจากเอกสาร")
     return {"apply": apply_now, "already": already, "skip": skipped,
-            "profiles": profiles, "warnings": warnings}
+            "profiles": profiles, "warnings": warnings, "drift": drift}
 
 
 def extra_args_after(current_args: str, keys: list[str], engine: str) -> str:

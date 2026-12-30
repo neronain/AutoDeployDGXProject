@@ -782,7 +782,7 @@ def create_app(token: str = "") -> FastAPI:
 
         from lmds.fleet import bundle_profile, find
         from lmds.fleet.bundle_settings import read
-        from lmds.fleet.optimize import optimize_plan
+        from lmds.fleet.optimize import optimize_plan, running_argv
         server = find(slug)
         if server is None or not server.controller:
             raise HTTPException(status_code=404, detail=f"ไม่รู้จัก {slug}")
@@ -799,6 +799,7 @@ def create_app(token: str = "") -> FastAPI:
             model_id=model.get("id") or server.model_id or "",
             node_count=world,
             has_draft_model=bool(prof.get("drafter") or "--drafter" in args),
+            running_args=running_argv(server.container) if server.running else "",
         )}
 
     @app.get("/api/models/{slug}/memory", dependencies=guarded)
