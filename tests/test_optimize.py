@@ -1,0 +1,157 @@
+"""เมนู Optimize — เสนอการจูนที่รันผ่านจริงบนฟลีตนี้
+
+ค่าทุกตัวในเทสนี้เป็นของจริงที่เก็บจากเครื่อง 2026-12-30 ไม่ได้แต่งขึ้น
+"""
+
+from lmds.fleet.optimize import (
+    duplicate_flags,
+    extra_args_after,
+    engine_env_after,
+    knobs_for,
+    optimize_plan,
+    profiles_for,
+)
+
+# argv จริงของ dgx-spark04 (ตัวที่จูนครบที่สุดในฝั่ง vLLM)
+SPARK04 = ("--max-model-len 262144 --gpu-memory-utilization 0.35 --max-num-seqs 4 "
+           "--async-scheduling --enable-prefix-caching --load-format fastsafetensors "
+           "--kv-cache-dtype fp8 --kv-cache-memory 16106127360 "
+           '--speculative-config {"method":"mtp","num_speculative_tokens":3}')
+# argv จริงของ dgx-spark03 — vLLM บน GB10 เหมือนกันแต่จูนน้อยกว่า
+SPARK03 = ("--max-model-len 262144 --gpu-memory-utilization 0.73 --max-num-seqs 3 "
+           "--kv-cache-memory 5368709120 --kv-cache-dtype fp8 --kv-cache-memory 8053063680")
+
+
+def test_a_fully_tuned_node_has_nothing_left_to_turn_on():
+    plan = optimize_plan("vllm", current_args=SPARK04)
+    assert plan["apply"] == [], f"ยังเสนออะไรอยู่: {[i['key'] for i in plan['apply']]}"
+    assert {i["key"] for i in plan["already"]} == {
+        "prefix_cache", "async_sched", "fp8_kv", "fast_load", "mtp_spec"}
+
+
+def test_the_less_tuned_node_gets_exactly_what_it_is_missing():
+    """เคสจริงที่ทำให้ต้องมีเมนูนี้ — สองเครื่องควรเหมือนกันแต่ไม่เหมือน"""
+    plan = optimize_plan("vllm", current_args=SPARK03)
+    assert {i["key"] for i in plan["apply"]} == {
+        "prefix_cache", "async_sched", "fast_load", "mtp_spec"}
+    assert [i["key"] for i in plan["already"]] == ["fp8_kv"]
+
+
+def test_the_duplicate_kv_cache_memory_on_spark03_is_reported():
+    """`--kv-cache-memory` ถูกใส่สองครั้งจริงบน dgx-spark03 — ตัวหลังทับตัวหน้าเงียบ ๆ"""
+    assert duplicate_flags(SPARK03) == ["--kv-cache-memory"]
+    assert any("--kv-cache-memory" in w for w in optimize_plan("vllm", current_args=SPARK03)["warnings"])
+
+
+def test_a_clean_argv_raises_no_duplicate_warning():
+    assert duplicate_flags(SPARK04) == []
+
+
+def test_every_knob_says_what_it_costs_and_where_it_was_proven():
+    """ห้ามมี knob ที่โฆษณาอย่างเดียว — ต้องบอกราคาและที่มาเสมอ"""
+    for engine in ("vllm", "sglang"):
+        for knob in knobs_for(engine):
+            assert knob.why and knob.cost, f"{knob.key} ไม่ได้บอกราคา"
+            assert knob.proven_on, f"{knob.key} ไม่ได้บอกว่าพิสูจน์ที่ไหน"
+
+
+def test_speculative_is_not_offered_without_a_draft_model():
+    """FT04 ใช้ draft model แยก — ไม่มีไฟล์แล้วใส่ธง = start ล้ม"""
+    plan = optimize_plan("sglang", current_args="--mem-fraction-static 0.78",
+                         has_draft_model=False)
+    assert "dspark_spec" not in {i["key"] for i in plan["apply"]}
+    assert "dspark_spec" in {i["key"] for i in plan["skip"]}
+
+    plan = optimize_plan("sglang", current_args="--mem-fraction-static 0.78",
+                         has_draft_model=True)
+    assert "dspark_spec" in {i["key"] for i in plan["apply"]}
+
+
+def test_sglang_on_ft04_already_has_its_whole_set():
+    """argv จริงของ FT04"""
+    ft04 = ("--mamba-ssm-dtype float16 --mem-fraction-static 0.78 "
+            "--cuda-graph-max-bs-decode 4 --speculative-algorithm DSPARK "
+            "--speculative-dspark-block-size 3 --enable-metrics --enable-cache-report")
+    plan = optimize_plan("sglang", current_args=ft04, has_draft_model=True)
+    assert plan["apply"] == []
+
+
+# ───────────────────────────── โปรไฟล์ TensorFold ─────────────────────────────
+
+def test_tensorfold_is_offered_as_whole_profiles_not_single_knobs():
+    """ตัวแปร TF_FLASHNEXT_* จูนมาเป็นชุด — หยิบทีละตัวไม่มีความหมาย"""
+    assert knobs_for("tensorfold") == ()
+    plan = optimize_plan("tensorfold", current_args="--kv-cache fp8")
+    assert plan["apply"] == [] and plan["skip"] == []
+    assert {p["key"] for p in plan["profiles"]} == {
+        "tf_flashnext_qwen4", "tf_flashnext_qwen38", "tf_glm53_2node"}
+
+
+def test_the_profile_matching_the_model_family_comes_first():
+    assert profiles_for("tensorfold", "GLM-5.3-Flash-EXL3")[0].key == "tf_glm53_2node"
+    assert profiles_for("tensorfold", "Qwen4-35B-A3B-FP8")[0].key == "tf_flashnext_qwen4"
+
+
+def test_a_profile_reports_how_much_of_it_is_already_set():
+    """ชุดมียี่สิบกว่าตัว — บอกแค่ "มี/ไม่มี" ไม่พอ ต้องบอกว่าตรงกี่ตัว"""
+    ft01_env = ("TF_GLM_DENSE_BITS=8 TF_GLM_HEAD_BITS=8 TF_GLM_L2PF=1 TF_GLM_ABSORB_MMA=1 "
+                "TF_ROCE=1 TF_ROCE_MAX_KB=4096 NCCL_MIN_NCHANNELS=4")
+    glm = next(p for p in optimize_plan("tensorfold", current_env=ft01_env)["profiles"]
+               if p["key"] == "tf_glm53_2node")
+    assert glm["env_present"] == 7 and glm["env_total"] == 14
+
+    fresh = next(p for p in optimize_plan("tensorfold")["profiles"]
+                 if p["key"] == "tf_glm53_2node")
+    assert fresh["env_present"] == 0
+
+
+def test_tf_roce_does_not_count_as_tf_roce_max_kb():
+    """เทียบทั้งคำ — `TF_ROCE` กับ `TF_ROCE_MAX_KB` เป็นคนละตัว"""
+    only_max = next(p for p in optimize_plan("tensorfold", current_env="TF_ROCE_MAX_KB=4096")["profiles"]
+                    if p["key"] == "tf_glm53_2node")
+    assert only_max["env_present"] == 1
+
+
+def test_every_profile_warns_about_what_cannot_be_copied():
+    """ค่าที่ขึ้นกับเครื่อง (NCCL_COMM_ID, ชื่อการ์ด, path ของ drafter) ต้องไม่อยู่ในชุด"""
+    for prof in profiles_for("tensorfold"):
+        assert prof.notes, f"{prof.key} ไม่ได้เตือนอะไรเลย"
+        assert "NCCL_COMM_ID" not in prof.env, f"{prof.key} ใส่ค่าที่คัดลอกข้ามเครื่องไม่ได้"
+        assert "NCCL_SOCKET_IFNAME" not in prof.env
+        assert "--drafter " not in prof.argv
+
+
+# ─────────────────────────── เขียนค่ากลับโดยไม่ทับของเดิม ───────────────────────
+
+def test_adding_a_knob_keeps_everything_that_was_there():
+    out = extra_args_after(SPARK03, ["prefix_cache", "async_sched"], "vllm")
+    assert out.startswith(SPARK03)
+    assert "--enable-prefix-caching" in out and "--async-scheduling" in out
+    assert out.count("--kv-cache-dtype") == 1, "ของเดิมหาย"
+
+
+def test_a_knob_already_present_is_not_added_twice():
+    out = extra_args_after(SPARK04, ["prefix_cache"], "vllm")
+    assert out.count("--enable-prefix-caching") == 1
+
+
+def test_env_of_an_engine_without_env_knobs_is_left_alone():
+    """TensorFold ไม่มี knob เดี่ยวแล้ว (เป็นโปรไฟล์) — ต้องคืนของเดิมเป๊ะ ไม่ใช่ล้างทิ้ง
+
+    เทสนี้มีไว้กันการ regress แบบเงียบ: ถ้าใครเผลอทำให้ฟังก์ชันคืนค่าว่าง
+    engine_env ของ bundle ที่จูนไว้ยี่สิบกว่าตัวจะหายทั้งก้อน
+    """
+    ft01 = "TF_GLM_DENSE_BITS=8 TF_GLM_L2PF=1 TF_ROCE=1"
+    assert engine_env_after(ft01, ["tf_glm53_2node"], "tensorfold") == ft01
+    assert engine_env_after(ft01, [], "vllm") == ft01
+
+
+def test_empty_input_produces_just_the_new_flags():
+    assert extra_args_after("", ["async_sched"], "vllm") == "--async-scheduling"
+    assert extra_args_after("   ", [], "vllm") == ""
+
+
+def test_an_unknown_engine_says_so_instead_of_pretending():
+    plan = optimize_plan("ollama")
+    assert plan["apply"] == [] and plan["profiles"] == []
+    assert any("ollama" in w for w in plan["warnings"])
