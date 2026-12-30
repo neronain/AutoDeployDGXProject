@@ -2429,6 +2429,12 @@ def optimize_cmd(
             if item["flag"]:
                 console.print(f"    [dim]lmds set {slug} --extra-args '{item['flag']}'[/dim]")
 
+    if plan.get("defaults"):
+        console.print("\n[green]engine เปิดให้เองอยู่แล้ว[/green]")
+        for item in plan["defaults"]:
+            console.print(f"  [green]✓[/green] {item['title']}")
+            console.print(f"    [dim]{item['note']}[/dim]")
+
     for item in plan["skip"]:
         console.print(f"\n  [dim]— {item['title']}: {item['reason']}[/dim]")
 

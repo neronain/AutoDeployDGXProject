@@ -56,6 +56,8 @@ class Knob:
     needs_draft_model: bool = False
     # knob ที่มีความหมายเฉพาะตอน generate ข้อความ — embedding/reranker ไม่ decode ทีละโทเคน
     decode_only: bool = False
+    # engine เปิดให้เองอยู่แล้ว — ห้ามเสนอ แค่บอกว่าเปิดอยู่ และบอกวิธีปิดถ้าอยากปิด
+    default_on: str = ""
 
     @property
     def probes(self) -> tuple[str, ...]:
@@ -74,7 +76,31 @@ _VLLM: tuple[Knob, ...] = (
          cost="กิน KV cache เพิ่มเพื่อเก็บ prefix ที่ใช้ซ้ำ · ถ้า KV ตึงอยู่แล้วจะได้ "
               "slot พร้อมกันน้อยลง",
          proven_on="dgx-spark04 (qwen3.6-35b-a3b-nvfp4)", risk=RISK_MEMORY,
-         decode_only=True),
+         decode_only=True,
+         # ตรวจบนเครื่องจริง 2026-12-30: dgx-spark03 **ไม่ได้ส่งธงนี้** แต่ engine รายงาน
+         # `enable_prefix_caching=True` · vLLM V1 เปิดให้เอง — เสนอธงนี้คือเสนอของที่เปิดอยู่
+         default_on="vLLM V1 เปิด prefix caching เป็นค่าเริ่มต้น (ยืนยันบน 0.28.1: "
+                    "engine รายงาน enable_prefix_caching=True ทั้งที่ไม่ได้ส่งธง) · "
+                    "ปิดด้วย --no-enable-prefix-caching ถ้า KV ตึงจนอยากได้ slot เพิ่ม"),
+    Knob("flashinfer_attn", "vllm", "--attention-backend flashinfer",
+         title="Attention backend FlashInfer",
+         why="kernel attention ของ FlashInfer เร็วกว่าตัว default บน Blackwell/GB10",
+         cost="ต้องมี FlashInfer ใน image · บาง head/โมเดลยังไม่รองรับ ตกไปใช้ตัว default เอง",
+         proven_on="dgx-spark04 (attention_backend=flashinfer)", risk=RISK_MODEL,
+         detect=("--attention-backend",)),
+    Knob("marlin_moe", "vllm", "--moe-backend marlin",
+         title="MoE backend Marlin",
+         why="kernel MoE ที่เร็วกว่าสำหรับน้ำหนักควอนไทส์ (NVFP4) บนการ์ดรุ่นใหม่",
+         cost="ใช้ได้เฉพาะโมเดล MoE ที่ควอนไทส์มา · โมเดล dense ไม่มีผล",
+         proven_on="dgx-spark04 (moe_backend=marlin, NVFP4)", risk=RISK_MODEL,
+         detect=("--moe-backend",)),
+    Knob("batched_tokens", "vllm", "--max-num-batched-tokens 8192",
+         title="เพดานโทเคนต่อรอบ scheduler",
+         why="จำกัดขนาด prefill ต่อรอบ ทำให้ stream ที่กำลัง decode ไม่ถูกบล็อกยาว "
+             "ตอนมีคำขอ prompt ยาวเข้ามาใหม่",
+         cost="ตั้งต่ำไป prefill ของ prompt ยาวจะถูกหั่นหลายรอบและช้าลง",
+         proven_on="dgx-spark04 (max_num_batched_tokens=8192)", risk=RISK_MEMORY,
+         detect=("--max-num-batched-tokens",)),
     Knob("async_sched", "vllm", "--async-scheduling",
          title="Async scheduling",
          why="ซ้อนการจัดคิวรอบถัดไปกับการคำนวณรอบนี้ ลดช่วง GPU ว่างระหว่าง step",
@@ -367,6 +393,7 @@ def optimize_plan(engine: str, *, current_args: str = "", current_env: str = "",
     apply_now: list[dict] = []
     already: list[dict] = []
     skipped: list[dict] = []
+    defaults: list[dict] = []
 
     for knob in knobs_for(engine):
         item = {
@@ -376,6 +403,9 @@ def optimize_plan(engine: str, *, current_args: str = "", current_env: str = "",
         }
         if any(_present(probe, haystack) for probe in knob.probes):
             already.append(item)
+            continue
+        if knob.default_on:
+            defaults.append({**item, "note": knob.default_on})
             continue
         if knob.decode_only and pooling:
             skipped.append({**item, "reason": "เป็นโมเดล embedding/reranker — ไม่ได้ generate "
@@ -416,7 +446,8 @@ def optimize_plan(engine: str, *, current_args: str = "", current_env: str = "",
             f"ยังไม่มีสูตรจูนของ engine '{engine}' — ตารางนี้เก็บเฉพาะค่าที่รันผ่านจริงบนฟลีตนี้ "
             "ไม่ได้คัดมาจากเอกสาร")
     return {"apply": apply_now, "already": already, "skip": skipped,
-            "profiles": profiles, "warnings": warnings, "drift": drift}
+            "defaults": defaults, "profiles": profiles,
+            "warnings": warnings, "drift": drift}
 
 
 def extra_args_after(current_args: str, keys: list[str], engine: str) -> str:

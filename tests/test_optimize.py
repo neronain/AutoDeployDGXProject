@@ -16,6 +16,8 @@ from lmds.fleet.optimize import (
 SPARK04 = ("--max-model-len 262144 --gpu-memory-utilization 0.35 --max-num-seqs 4 "
            "--async-scheduling --enable-prefix-caching --load-format fastsafetensors "
            "--kv-cache-dtype fp8 --kv-cache-memory 16106127360 "
+           "--attention-backend flashinfer --moe-backend marlin "
+           "--max-num-batched-tokens 8192 "
            '--speculative-config {"method":"mtp","num_speculative_tokens":3}')
 # argv จริงของ dgx-spark03 — vLLM บน GB10 เหมือนกันแต่จูนน้อยกว่า
 SPARK03 = ("--max-model-len 262144 --gpu-memory-utilization 0.73 --max-num-seqs 3 "
@@ -26,15 +28,19 @@ def test_a_fully_tuned_node_has_nothing_left_to_turn_on():
     plan = optimize_plan("vllm", current_args=SPARK04)
     assert plan["apply"] == [], f"ยังเสนออะไรอยู่: {[i['key'] for i in plan['apply']]}"
     assert {i["key"] for i in plan["already"]} == {
-        "prefix_cache", "async_sched", "fp8_kv", "fast_load", "mtp_spec"}
+        "prefix_cache", "async_sched", "fp8_kv", "fast_load", "mtp_spec",
+        "flashinfer_attn", "marlin_moe", "batched_tokens"}
 
 
 def test_the_less_tuned_node_gets_exactly_what_it_is_missing():
     """เคสจริงที่ทำให้ต้องมีเมนูนี้ — สองเครื่องควรเหมือนกันแต่ไม่เหมือน"""
     plan = optimize_plan("vllm", current_args=SPARK03)
     assert {i["key"] for i in plan["apply"]} == {
-        "prefix_cache", "async_sched", "fast_load", "mtp_spec"}
+        "async_sched", "fast_load", "mtp_spec",
+        "flashinfer_attn", "marlin_moe", "batched_tokens"}
     assert [i["key"] for i in plan["already"]] == ["fp8_kv"]
+    # prefix caching ไม่อยู่ใน apply เพราะ engine เปิดให้เองอยู่แล้ว
+    assert [i["key"] for i in plan["defaults"]] == ["prefix_cache"]
 
 
 def test_the_duplicate_kv_cache_memory_on_spark03_is_reported():
@@ -263,6 +269,36 @@ def test_a_pooling_model_still_gets_the_knobs_that_apply():
 
 
 def test_a_generative_model_is_unaffected_by_the_pooling_guard():
+    """โมเดลที่ generate ต้องยังได้ knob ของการ decode ครบ — ยกเว้นที่ engine เปิดให้เอง"""
     plan = optimize_plan("vllm", current_args=SPARK03)
-    assert {i["key"] for i in plan["apply"]} == {
-        "prefix_cache", "async_sched", "fast_load", "mtp_spec"}
+    offered = {i["key"] for i in plan["apply"]}
+    assert {"async_sched", "mtp_spec", "flashinfer_attn"} <= offered
+    assert plan["skip"] == [], "ไม่ควรมีอะไรถูกข้ามสำหรับโมเดลที่ generate"
+
+
+# ─────────── knob ที่ engine เปิดให้เองอยู่แล้ว (เคส dgx-spark03) ───────────
+
+def test_prefix_caching_is_never_offered_because_vllm_v1_enables_it():
+    """เคสจริง 2026-12-30: dgx-spark03 ไม่ได้ส่ง --enable-prefix-caching แต่ engine
+    รายงาน enable_prefix_caching=True · เสนอธงนี้คือเสนอของที่เปิดอยู่ตรงหน้า
+    """
+    plan = optimize_plan("vllm", current_args="")
+    assert "prefix_cache" not in {i["key"] for i in plan["apply"]}
+    d = {i["key"]: i for i in plan["defaults"]}
+    assert "prefix_cache" in d
+    assert "ค่าเริ่มต้น" in d["prefix_cache"]["note"]
+    assert "--no-enable-prefix-caching" in d["prefix_cache"]["note"]
+
+
+def test_the_knobs_harvested_from_the_effective_config_are_offered():
+    """flashinfer · marlin · max-num-batched-tokens — เก็บตกมาจาก non-default args ของ vLLM เอง"""
+    plan = optimize_plan("vllm", current_args="")
+    offered = {i["key"] for i in plan["apply"]}
+    assert {"flashinfer_attn", "marlin_moe", "batched_tokens"} <= offered
+
+
+def test_a_knob_already_set_is_not_listed_as_a_default():
+    """ถ้าผู้ใช้ส่งธงมาเอง ต้องขึ้น "เปิดอยู่แล้ว" ไม่ใช่ "ค่าเริ่มต้น" """
+    plan = optimize_plan("vllm", current_args="--enable-prefix-caching")
+    assert "prefix_cache" in {i["key"] for i in plan["already"]}
+    assert "prefix_cache" not in {i["key"] for i in plan["defaults"]}
